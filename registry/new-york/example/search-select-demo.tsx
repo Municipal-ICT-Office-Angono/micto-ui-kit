@@ -56,7 +56,7 @@ export default function SearchSelectDemo() {
   const handleCitySearch = async (query: string) => {
     // Simulate real API latency
     await new Promise((resolve) => setTimeout(resolve, 1200));
-    
+
     if (!query) return mockCities;
     return mockCities.filter((city) =>
       city.label.toLowerCase().includes(query.toLowerCase()) ||
@@ -84,6 +84,7 @@ export default function SearchSelectDemo() {
             onChange={(val) => setRole(val)}
             placeholder="Select user access role..."
             searchPlaceholder="Filter roles..."
+            disabled={true}
           />
         </div>
       </div>

@@ -188,6 +188,7 @@ export function SearchSelect({
           role="combobox"
           aria-expanded={open}
           aria-controls="radix-combobox"
+          // aria-disabled={disabled}
           tabIndex={disabled ? -1 : 0}
           className={cn(
             "flex h-auto min-h-10 w-full min-w-0 cursor-pointer items-center justify-between rounded-lg border border-input bg-background px-3 py-2 text-left text-sm font-normal shadow-xs ring-offset-background transition-colors hover:bg-muted/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden",
@@ -195,6 +196,12 @@ export function SearchSelect({
             selectedValues.length === 0 && "text-muted-foreground",
             className,
           )}
+          onClick={(e) => {
+            if (disabled) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }}
           onKeyDown={(e) => {
             if (disabled) {
               return;
