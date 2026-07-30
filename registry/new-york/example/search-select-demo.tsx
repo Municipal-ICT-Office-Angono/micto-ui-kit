@@ -84,7 +84,6 @@ export default function SearchSelectDemo() {
             onChange={(val) => setRole(val)}
             placeholder="Select user access role..."
             searchPlaceholder="Filter roles..."
-            disabled={true}
           />
         </div>
       </div>
