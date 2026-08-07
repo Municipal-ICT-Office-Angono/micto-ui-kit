@@ -22,12 +22,12 @@ import { cn } from "@/lib/utils";
 
 export interface ToolbarActionProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?:
-    | "default"
-    | "destructive"
-    | "outline"
-    | "secondary"
-    | "ghost"
-    | "link";
+  | "default"
+  | "destructive"
+  | "outline"
+  | "secondary"
+  | "ghost"
+  | "link";
   size?: "default" | "sm" | "lg" | "icon";
   icon?: LucideIcon;
   children?: React.ReactNode;
@@ -49,6 +49,8 @@ export interface TableToolbarProps {
   filters?: React.ReactNode;
   /** Number of active filters */
   activeFiltersCount?: number;
+  /** Resets/clears active filters */
+  onResetFilters?: () => void;
 
   /** Standard action elements shown on the right (e.g. Create Button) */
   actions?: React.ReactNode;
@@ -74,8 +76,8 @@ export const ToolbarAction = React.forwardRef<
   (
     {
       className,
-      variant = "outline",
-      size = "sm",
+      variant = "default",
+      size = "default",
       icon: Icon,
       children,
       collapseOnMobile = true,
@@ -88,7 +90,7 @@ export const ToolbarAction = React.forwardRef<
         ref={ref}
         variant={variant}
         size={size}
-        className={cn("gap-1.5", className)}
+        className={cn("gap-1.5 text-xs", className)}
         {...props}
       >
         {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
@@ -119,6 +121,7 @@ export function TableToolbar({
   search,
   filters,
   activeFiltersCount = 0,
+  onResetFilters,
   actions,
   bulkActions,
   variant = "inline",
@@ -170,13 +173,25 @@ export function TableToolbar({
                   align="start"
                   className="flex w-[300px] flex-col gap-4 p-4"
                 >
-                  <div className="space-y-1.5">
-                    <h4 className="text-sm leading-none font-medium">
-                      Filters
-                    </h4>
-                    <p className="text-xs text-muted-foreground">
-                      Filter list by the following attributes.
-                    </p>
+                  <div className="flex items-center justify-between">
+                    <div className="space-y-1.5">
+                      <h4 className="text-sm leading-none font-medium">
+                        Filters
+                      </h4>
+                      <p className="text-xs text-muted-foreground">
+                        Filter list by the following attributes.
+                      </p>
+                    </div>
+                    {activeFiltersCount > 0 && onResetFilters && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={onResetFilters}
+                        className="h-auto p-0 text-xs font-normal text-muted-foreground hover:text-foreground shrink-0"
+                      >
+                        Reset
+                      </Button>
+                    )}
                   </div>
                   <div className="flex flex-col gap-3 [&_button]:w-full! [&_input]:w-full! **:data-[slot=select-trigger]:w-full! [&>div]:w-full! [&>div]:flex-col! [&>div]:items-stretch! [&>div]:gap-3! [&>div>div]:w-full!">
                     {filters}
@@ -266,11 +281,23 @@ export function TableToolbar({
                 align="start"
                 className="flex w-[300px] flex-col gap-4 p-4"
               >
-                <div className="space-y-1.5">
-                  <h4 className="text-sm leading-none font-medium">Filters</h4>
-                  <p className="text-xs text-muted-foreground">
-                    Filter list by the following attributes.
-                  </p>
+                <div className="flex items-center justify-between">
+                  <div className="space-y-1.5">
+                    <h4 className="text-sm leading-none font-medium">Filters</h4>
+                    <p className="text-xs text-muted-foreground">
+                      Filter list by the following attributes.
+                    </p>
+                  </div>
+                  {activeFiltersCount > 0 && onResetFilters && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={onResetFilters}
+                      className="h-auto p-0 text-xs font-normal text-muted-foreground hover:text-foreground shrink-0"
+                    >
+                      Reset
+                    </Button>
+                  )}
                 </div>
                 <div className="flex flex-col gap-3 [&_button]:w-full! [&_input]:w-full! **:data-[slot=select-trigger]:w-full! [&>div]:w-full! [&>div]:flex-col! [&>div]:items-stretch! [&>div]:gap-3! [&>div>div]:w-full!">
                   {filters}

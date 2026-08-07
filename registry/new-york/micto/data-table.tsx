@@ -1,6 +1,5 @@
 "use client";
 "use no memo";
-
 /**
  * @title Data Table
  * @description A fully-featured, generic data table built on TanStack Table v8. Supports server/client pagination, sorting, search, and visibility.
@@ -18,6 +17,7 @@ import type { Table, VisibilityState } from "@tanstack/react-table";
 import type {
   ColumnDef,
   ColumnFiltersState,
+  OnChangeFn,
   PaginationState,
   Row,
   RowSelectionState,
@@ -45,6 +45,7 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -74,20 +75,6 @@ function setRef<T>(
   if (ref && "current" in ref) {
     (ref as React.MutableRefObject<T>).current = value;
   }
-}
-
-function isSortingEqual(a: SortingState, b: SortingState) {
-  if (a.length !== b.length) {
-    return false;
-  }
-
-  for (let i = 0; i < a.length; i++) {
-    if (a[i]?.id !== b[i]?.id || a[i]?.desc !== b[i]?.desc) {
-      return false;
-    }
-  }
-
-  return true;
 }
 
 const DEFAULT_SORTING: SortingState = [];
@@ -122,18 +109,20 @@ export interface RowAction<TData> {
 export interface DataTableToolbarProps<TData> {
   filters?: React.ReactNode;
   activeFiltersCount?: number;
+  onResetFilters?: () => void;
   actions?: React.ReactNode;
   bulkActions?: React.ReactNode | ((selectedRows: TData[]) => React.ReactNode); // resolved before render
   toolbarVariant?: "inline" | "floating";
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export interface DataTableProps<TData, TValue = any> {
   // Core
   data: TData[];
   columns: ColumnDef<TData, TValue>[];
 
-  // Identity (localStorage key)
-  tableId?: string;
+  // Identity (localStorage key for column visibility persistence)
+  tableId: string;
 
   // Loading & Empty
   isLoading?: boolean;
@@ -150,6 +139,9 @@ export interface DataTableProps<TData, TValue = any> {
   searchPlaceholder?: string;
   initialSearch?: string;
   onSearchChange?: (value: string) => void;
+  searchDebounceMs?: number;
+  /** Reset to page 1 when the (client-side) filtered result set changes. Default true. */
+  resetPageOnFilterChange?: boolean;
 
   // Pagination
   pagination?: false | "client" | "server";
@@ -164,8 +156,18 @@ export interface DataTableProps<TData, TValue = any> {
   // Sorting
   enableSorting?: boolean;
   manualSorting?: boolean;
+  sorting?: SortingState;
   initialSorting?: SortingState;
-  onSortingChange?: (sorting: SortingState) => void;
+  onSortingChange?: OnChangeFn<SortingState> | ((sorting: SortingState) => void);
+  /** Allow shift-click to sort by multiple columns at once. Default false. */
+  enableMultiSort?: boolean;
+  /**
+   * Maps a TanStack column id to the id used for matching against `sorting`
+   * state (e.g. when the column id is camelCase but your API/manual sort
+   * state uses snake_case). Defaults to identity — override only if your
+   * ids genuinely diverge.
+   */
+  getSortId?: (columnId: string) => string;
 
   // Column Visibility
   enableColumnVisibility?: boolean;
@@ -174,6 +176,14 @@ export interface DataTableProps<TData, TValue = any> {
   // Row Selection
   enableRowSelection?: boolean | ((row: Row<TData>) => boolean);
   onRowSelectionChange?: (rows: TData[]) => void;
+  /**
+   * Stable id extractor, e.g. `(row) => row.id`. Strongly recommended
+   * whenever `enableRowSelection` + server pagination are used together —
+   * without it, TanStack falls back to array-index-based ids, so row N on
+   * page 2 shares an id with row N on page 1, and selection state can
+   * silently apply to the wrong records when the page changes.
+   */
+  getRowId?: (row: TData, index: number) => string;
 
   // Trashed / Soft-Delete Filter
   enableTrashed?: boolean;
@@ -204,6 +214,7 @@ export interface DataTableProps<TData, TValue = any> {
   tableRef?: React.RefObject<Table<TData> | null>;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export interface UseDataTableOptions<TData, TValue = any> {
   data: TData[];
   columns: ColumnDef<TData, TValue>[];
@@ -213,19 +224,21 @@ export interface UseDataTableOptions<TData, TValue = any> {
   manualPagination?: boolean;
   manualSorting?: boolean;
   manualFiltering?: boolean;
+  enableSorting?: boolean;
+  enableMultiSort?: boolean;
   enableRowSelection?: boolean | ((row: Row<TData>) => boolean);
+  getRowId?: (row: TData, index: number) => string;
   initialColumnVisibility?: VisibilityState;
+  sorting?: SortingState;
   initialSorting?: SortingState;
   initialSearch?: string;
+  onSortingChange?: OnChangeFn<SortingState> | ((sorting: SortingState) => void);
+  resetPageOnFilterChange?: boolean;
 }
 
 const visibilitySchema = z.record(z.string(), z.boolean());
 
 function loadVisibility(tableId: string): VisibilityState {
-  if (typeof window === "undefined") {
-    return {};
-  }
-
   try {
     const raw = localStorage.getItem(`micto-dt-visibility-${tableId}`);
 
@@ -243,17 +256,13 @@ function loadVisibility(tableId: string): VisibilityState {
 }
 
 function saveVisibility(tableId: string, state: VisibilityState) {
-  if (typeof window === "undefined") {
-    return;
-  }
-
   try {
     localStorage.setItem(
       `micto-dt-visibility-${tableId}`,
       JSON.stringify(state),
     );
   } catch {
-    // Ignore storage errors
+    // Ignore storage errors (e.g. private browsing, quota exceeded)
   }
 }
 
@@ -266,12 +275,34 @@ export function useDataTable<TData>({
   manualPagination = false,
   manualSorting = false,
   manualFiltering = false,
+  enableSorting = true,
+  enableMultiSort = false,
   enableRowSelection = false,
+  getRowId,
   initialColumnVisibility = {},
+  sorting: controlledSorting,
   initialSorting = [],
   initialSearch = "",
+  onSortingChange: controlledOnSortingChange,
+  resetPageOnFilterChange = true,
 }: UseDataTableOptions<TData>) {
-  const [sorting, setSorting] = React.useState<SortingState>(initialSorting);
+  const isSortControlled = controlledSorting !== undefined;
+
+  const [uncontrolledSorting, setUncontrolledSorting] =
+    React.useState<SortingState>(initialSorting);
+
+  // Single source of truth: controlled prop wins when present, otherwise
+  // fall back to internal state. No effect needed to "sync" the two.
+  const sortingState = isSortControlled ? controlledSorting! : uncontrolledSorting;
+
+  // Kept in a ref (not a dep) purely so `handleSortingChange` below can
+  // read the latest value without needing `sortingState` in its own
+  // dependency array — otherwise the callback (and anything memoized off
+  // it, like header click handlers) would get a new identity on every
+  // single sort toggle.
+  const sortingStateRef = React.useRef(sortingState);
+  sortingStateRef.current = sortingState;
+
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>(
     [],
   );
@@ -281,6 +312,35 @@ export function useDataTable<TData>({
     pageIndex: 0,
     pageSize,
   });
+
+  // Keep pageSize in sync if the prop changes after mount (e.g. loaded
+  // from user settings asynchronously). Resets to page 0 to avoid landing
+  // on an out-of-range page.
+  const prevPageSizeRef = React.useRef(pageSize);
+  React.useEffect(() => {
+    if (prevPageSizeRef.current !== pageSize) {
+      prevPageSizeRef.current = pageSize;
+      setPagination(() => ({ pageIndex: 0, pageSize }));
+    }
+  }, [pageSize]);
+
+  // Reset to page 1 whenever the client-side filtered result set changes.
+  // Without this, typing a search that narrows the data can strand you on
+  // a page index that no longer has any rows (TanStack doesn't auto-clamp
+  // pageIndex when the filtered row count shrinks). Skipped in manual-
+  // filtering mode (server search) — there, DataTable's handleSearch
+  // drives the parent's onPageChange instead, since the parent owns
+  // `currentPage`.
+  const isFirstFilterRender = React.useRef(true);
+  React.useEffect(() => {
+    if (isFirstFilterRender.current) {
+      isFirstFilterRender.current = false;
+      return;
+    }
+    if (resetPageOnFilterChange && !manualFiltering) {
+      setPagination((p) => ({ ...p, pageIndex: 0 }));
+    }
+  }, [globalFilter, manualFiltering, resetPageOnFilterChange]);
 
   const persistedVisibility = React.useMemo(
     () => (tableId ? loadVisibility(tableId) : {}),
@@ -305,13 +365,27 @@ export function useDataTable<TData>({
     setGlobalFilter(initialSearch || "");
   }, [initialSearch]);
 
-  // suppress warning
-  // eslint-disable-next-line react-hooks/incompatible-library
+  const handleSortingChange: OnChangeFn<SortingState> = React.useCallback(
+    (updater) => {
+      const next =
+        typeof updater === "function"
+          ? updater(sortingStateRef.current)
+          : updater;
+
+      if (!isSortControlled) {
+        setUncontrolledSorting(next);
+      }
+
+      controlledOnSortingChange?.(next);
+    },
+    [controlledOnSortingChange, isSortControlled],
+  );
+
   const table = useReactTable({
     data,
     columns,
     state: {
-      sorting,
+      sorting: sortingState,
       columnFilters,
       globalFilter,
       rowSelection,
@@ -320,11 +394,14 @@ export function useDataTable<TData>({
     },
     // Only pass pageCount in manual mode, in client mode TanStack calculates it from data
     ...(manualPagination ? { pageCount: pageCount ?? -1 } : {}),
+    ...(getRowId ? { getRowId } : {}),
     manualPagination,
     manualSorting,
     manualFiltering,
-    enableRowSelection: enableRowSelection as boolean,
-    onSortingChange: setSorting,
+    enableSorting,
+    enableMultiSort,
+    enableRowSelection,
+    onSortingChange: handleSortingChange,
     onColumnFiltersChange: setColumnFilters,
     onGlobalFilterChange: setGlobalFilter,
     onRowSelectionChange: setRowSelection,
@@ -336,13 +413,16 @@ export function useDataTable<TData>({
     getPaginationRowModel: getPaginationRowModel(),
   });
 
-  const rows = table.getSelectedRowModel().rows;
-  const selectedRows = React.useMemo(() => rows.map((r) => r.original), [rows]);
+  const selectedRowModel = table.getSelectedRowModel().rows;
+  const selectedRows = React.useMemo(
+    () => selectedRowModel.map((r) => r.original),
+    [selectedRowModel],
+  );
 
   return {
     table,
-    sorting,
-    setSorting,
+    sorting: sortingState,
+    setSorting: handleSortingChange,
     globalFilter,
     setGlobalFilter,
     pagination,
@@ -378,6 +458,7 @@ export function selectionColumn<TData>(): ColumnDef<TData, unknown> {
     cell: ({ row }) => (
       <Checkbox
         checked={row.getIsSelected()}
+        disabled={!row.getCanSelect()}
         onCheckedChange={(v: boolean | "indeterminate") =>
           row.toggleSelected(!!v)
         }
@@ -410,6 +491,8 @@ export function indexColumn<TData>(options?: {
 }
 
 export function rowActionsColumn<TData>(options: {
+  header?: string;
+  menuLabel?: string;
   actions: (row: TData) => RowAction<TData>[];
 }): ColumnDef<TData, unknown> {
   return {
@@ -417,7 +500,7 @@ export function rowActionsColumn<TData>(options: {
     size: 50,
     enableSorting: false,
     enableHiding: false,
-    header: () => null,
+    header: () => options?.header,
     cell: ({ row }) => {
       const acts = options.actions(row.original).filter((a) => !a.hidden);
 
@@ -438,7 +521,11 @@ export function rowActionsColumn<TData>(options: {
               <span className="sr-only">Open menu</span>
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-36">
+          <DropdownMenuContent align="end" className="min-w-46">
+            <DropdownMenuLabel className="text-sm">
+              {options?.menuLabel ?? "Actions"}
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
             {acts.map((action, i) => (
               <React.Fragment key={i}>
                 {action.separator && i > 0 && <DropdownMenuSeparator />}
@@ -451,7 +538,7 @@ export function rowActionsColumn<TData>(options: {
                   className={cn(
                     "gap-2",
                     action.variant === "destructive" &&
-                      "text-destructive focus:bg-destructive/10 focus:text-destructive",
+                    "text-destructive focus:bg-destructive/10 focus:text-destructive",
                   )}
                 >
                   {action.icon && <action.icon className="h-3.5 w-3.5" />}
@@ -480,16 +567,71 @@ const DENSITY_HEAD: Record<string, string> = {
   comfortable: "py-3.5 px-4 text-xs",
 };
 
-function SortIcon({ sorted }: { sorted: false | "asc" | "desc" }) {
-  if (sorted === "asc") {
-    return <ArrowUp className="h-3.5 w-3.5 text-foreground" />;
+function identitySortId(columnId: string) {
+  return columnId;
+}
+
+/**
+ * Resolves a header's sort direction + its position in a multi-sort chain.
+ * Fast path: `column.getIsSorted()` is an O(1) memoized lookup TanStack
+ * already computes from the same `sorting` array — used whenever ids match
+ * (the vast majority of cases, including plain client-side sorting). The
+ * manual array walk only runs when a `getSortId` mapping is supplied and
+ * the fast path comes up empty, e.g. server-side sorting where the API
+ * field name differs from the column id.
+ */
+function getColumnSortInfo(
+  header: { column: { id: string; getIsSorted(): false | "asc" | "desc" } },
+  sorting: SortingState,
+  getSortId: (columnId: string) => string,
+): { direction: false | "asc" | "desc"; index: number } {
+  const direct = header.column.getIsSorted();
+
+  if (direct) {
+    const index = sorting.findIndex((s) => s.id === header.column.id);
+    return { direction: direct, index };
   }
 
-  if (sorted === "desc") {
-    return <ArrowDown className="h-3.5 w-3.5 text-foreground" />;
+  if (getSortId === identitySortId || !sorting.length) {
+    return { direction: false, index: -1 };
   }
 
-  return <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground/50" />;
+  const mappedId = getSortId(header.column.id);
+  const index = sorting.findIndex((s) => s.id === mappedId);
+  if (index === -1) return { direction: false, index: -1 };
+  return { direction: sorting[index]?.desc ? "desc" : "asc", index };
+}
+
+function SortIcon({
+  sorted,
+  sortIndex,
+  showMultiSortIndex,
+}: {
+  sorted: false | "asc" | "desc";
+  sortIndex?: number;
+  showMultiSortIndex?: boolean;
+}) {
+  const icon =
+    sorted === "asc" ? (
+      <ArrowUp className="h-3.5 w-3.5 text-foreground" />
+    ) : sorted === "desc" ? (
+      <ArrowDown className="h-3.5 w-3.5 text-foreground" />
+    ) : (
+      <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground/50" />
+    );
+
+  if (showMultiSortIndex && sorted && sortIndex != null && sortIndex >= 0) {
+    return (
+      <span className="inline-flex items-center gap-0.5">
+        {icon}
+        <span className="text-[10px] font-medium text-muted-foreground tabular-nums">
+          {sortIndex + 1}
+        </span>
+      </span>
+    );
+  }
+
+  return icon;
 }
 
 function DefaultEmptyState() {
@@ -508,6 +650,7 @@ function DefaultEmptyState() {
 
 // DataTable Component
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function DataTable<TData, TValue = any>({
   data,
   columns,
@@ -522,6 +665,8 @@ export function DataTable<TData, TValue = any>({
   searchPlaceholder = "Search...",
   initialSearch = "",
   onSearchChange,
+  searchDebounceMs = 300,
+  resetPageOnFilterChange = true,
   pagination: paginationMode = "client",
   currentPage,
   totalPages,
@@ -532,12 +677,16 @@ export function DataTable<TData, TValue = any>({
   onPageSizeChange,
   enableSorting = true,
   manualSorting = false,
+  sorting: controlledSorting,
   initialSorting = DEFAULT_SORTING,
   onSortingChange,
+  enableMultiSort = false,
+  getSortId = identitySortId,
   enableColumnVisibility = false,
   initialColumnVisibility,
   enableRowSelection = false,
   onRowSelectionChange,
+  getRowId,
   enableTrashed = false,
   trashed: controlledTrashed,
   onTrashedChange,
@@ -556,22 +705,17 @@ export function DataTable<TData, TValue = any>({
   // Trashed toggle state (uncontrolled fallback if no controlled prop)
   const [internalTrashed, setInternalTrashed] = React.useState(false);
   const isTrashed = controlledTrashed ?? internalTrashed;
-  const handleTrashedToggle = () => {
-    const next = !isTrashed;
-    setInternalTrashed(next);
-    onTrashedChange?.(next);
-  };
 
   const serverPageCount =
     isServerPagination && totalPages ? totalPages : undefined;
 
   const {
     table,
+    sorting: activeSortingState,
     globalFilter,
     setGlobalFilter,
     selectedRows,
     pagination,
-    setSorting,
   } = useDataTable<TData>({
     data,
     columns,
@@ -580,11 +724,33 @@ export function DataTable<TData, TValue = any>({
     pageCount: serverPageCount,
     manualPagination: isServerPagination,
     manualSorting,
+    manualFiltering: !!onSearchChange,
+    enableSorting,
+    enableMultiSort,
     enableRowSelection,
+    getRowId,
     initialColumnVisibility,
+    sorting: controlledSorting,
     initialSorting,
     initialSearch,
+    onSortingChange,
+    resetPageOnFilterChange,
   });
+
+  // Switching between active/trashed views is effectively a new dataset —
+  // selections made in one view almost never carry meaning in the other,
+  // and whatever page you were on may no longer exist. Reset both.
+  const handleTrashedToggle = () => {
+    const next = !isTrashed;
+    setInternalTrashed(next);
+    onTrashedChange?.(next);
+    table.resetRowSelection();
+    if (isServerPagination) {
+      onPageChange?.(1);
+    } else {
+      table.setPageIndex(0);
+    }
+  };
 
   // Forward table ref
   React.useEffect(() => {
@@ -608,51 +774,43 @@ export function DataTable<TData, TValue = any>({
     }
   }, [selectedRows]);
 
-  // Notify parent of sort changes
-  const onSortingChangeRef = React.useRef(onSortingChange);
-  React.useEffect(() => {
-    onSortingChangeRef.current = onSortingChange;
-  });
-
-  const currentSorting = table.getState().sorting;
-  const prevSortingRef = React.useRef(currentSorting);
+  // Debounced search — timer is cleared on change and on unmount so a
+  // stale callback never fires (and never setStates) after the table
+  // is gone.
+  const searchTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   React.useEffect(() => {
-    if (!isSortingEqual(currentSorting, prevSortingRef.current)) {
-      prevSortingRef.current = currentSorting;
-      onSortingChangeRef.current?.(currentSorting);
-    }
-  }, [currentSorting]);
+    return () => {
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
+      }
+    };
+  }, []);
 
-  // Sync sorting state with prop
-  const prevInitialSortingRef = React.useRef(initialSorting);
-  React.useEffect(() => {
-    if (!isSortingEqual(initialSorting, prevInitialSortingRef.current)) {
-      setSorting(initialSorting);
-      prevInitialSortingRef.current = initialSorting;
-      prevSortingRef.current = initialSorting;
-    }
-  }, [initialSorting, setSorting]);
-
-  // Debounced search
-  const searchTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleSearch = (value: string) => {
     setGlobalFilter(value);
 
     if (onSearchChange) {
-      if (searchTimer.current) {
-        clearTimeout(searchTimer.current);
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
       }
 
-      searchTimer.current = setTimeout(() => onSearchChange(value), 300);
+      searchTimerRef.current = setTimeout(() => {
+        onSearchChange(value);
+        // A new search implies "start from page 1" — keep currentPage in
+        // sync so the parent doesn't request an out-of-range page.
+        if (isServerPagination && (currentPage ?? 1) !== 1) {
+          onPageChange?.(1);
+        }
+      }, searchDebounceMs);
     }
   };
 
   // Server page change
   const handleServerPageChange = (page: number) => {
-    if (onPageChange) {
-      onPageChange(page);
-    }
+    onPageChange?.(page);
   };
 
   // Computed values
@@ -667,7 +825,9 @@ export function DataTable<TData, TValue = any>({
 
   const resolvedBulkActions: React.ReactNode =
     toolbarProps?.bulkActions && typeof toolbarProps.bulkActions === "function"
-      ? toolbarProps.bulkActions(selectedRows)
+      ? selectedRows.length > 0
+        ? toolbarProps.bulkActions(selectedRows)
+        : null
       : (toolbarProps?.bulkActions as React.ReactNode);
 
   // Search input node (shared between toolbar and standalone)
@@ -682,6 +842,7 @@ export function DataTable<TData, TValue = any>({
       />
       {globalFilter && (
         <button
+          type="button"
           onClick={() => handleSearch("")}
           className="absolute right-2 text-muted-foreground hover:text-foreground"
         >
@@ -710,12 +871,15 @@ export function DataTable<TData, TValue = any>({
               className="text-xs capitalize"
               checked={col.getIsVisible()}
               onCheckedChange={(v: boolean | "indeterminate") =>
-                col.toggleVisibility(!!v)
+                table.setColumnVisibility((old) => ({
+                  ...old,
+                  [col.id]: !!v,
+                }))
               }
             >
               {typeof col.columnDef.header === "string"
                 ? col.columnDef.header
-                : col.id}
+                : col.id.replace(/_/g, " ")}
             </DropdownMenuCheckboxItem>
           ))}
       </DropdownMenuContent>
@@ -730,7 +894,7 @@ export function DataTable<TData, TValue = any>({
       className={cn(
         "h-8 gap-1.5 text-xs transition-all",
         isTrashed &&
-          "border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive",
+        "border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive",
       )}
       onClick={handleTrashedToggle}
     >
@@ -752,27 +916,28 @@ export function DataTable<TData, TValue = any>({
   // Build toolbar
   const toolbarNode = showToolbar
     ? (toolbar ?? (
-        <TableToolbar
-          selectedCount={selectedRows.length}
-          onClearSelection={() => table.resetRowSelection()}
-          variant={toolbarProps?.toolbarVariant ?? "inline"}
-          search={searchNode}
-          filters={toolbarProps?.filters}
-          activeFiltersCount={toolbarProps?.activeFiltersCount}
-          actions={
-            <>
-              {trashedToggleNode}
-              {columnToggleNode}
-              {toolbarProps?.actions}
-            </>
-          }
-          bulkActions={resolvedBulkActions}
-        />
-      ))
+      <TableToolbar
+        selectedCount={selectedRows.length}
+        onClearSelection={() => table.resetRowSelection()}
+        variant={toolbarProps?.toolbarVariant ?? "inline"}
+        search={searchNode}
+        filters={toolbarProps?.filters}
+        activeFiltersCount={toolbarProps?.activeFiltersCount}
+        onResetFilters={toolbarProps?.onResetFilters}
+        actions={
+          <>
+            {trashedToggleNode}
+            {columnToggleNode}
+            {toolbarProps?.actions}
+          </>
+        }
+        bulkActions={resolvedBulkActions}
+      />
+    ))
     : null;
 
   // Rows to render
-  const rows = table.getRowModel().rows;
+  const visibleRows = table.getRowModel().rows;
   const visibleCols = table.getVisibleLeafColumns();
 
   return (
@@ -788,6 +953,7 @@ export function DataTable<TData, TValue = any>({
             Showing trashed records
           </span>
           <button
+            type="button"
             onClick={handleTrashedToggle}
             className="font-medium text-primary hover:underline"
           >
@@ -812,7 +978,8 @@ export function DataTable<TData, TValue = any>({
                 <TableRow key={hg.id} className="border-b hover:bg-transparent">
                   {hg.headers.map((header) => {
                     const canSort = enableSorting && header.column.getCanSort();
-                    const sorted = header.column.getIsSorted();
+                    const { direction: sorted, index: sortIndex } =
+                      getColumnSortInfo(header, activeSortingState, getSortId);
 
                     return (
                       <TableHead
@@ -824,17 +991,38 @@ export function DataTable<TData, TValue = any>({
                         style={{
                           width: header.column.columnDef.size,
                         }}
+                        aria-sort={
+                          sorted === "asc"
+                            ? "ascending"
+                            : sorted === "desc"
+                              ? "descending"
+                              : canSort
+                                ? "none"
+                                : undefined
+                        }
                       >
                         {header.isPlaceholder ? null : canSort ? (
                           <button
+                            type="button"
                             onClick={header.column.getToggleSortingHandler()}
-                            className="flex items-center gap-1.5 transition-colors hover:text-foreground"
+                            title={
+                              enableMultiSort
+                                ? "Click to sort, shift+click to sort by multiple columns"
+                                : undefined
+                            }
+                            className="flex items-center gap-1.5 transition-colors hover:text-foreground cursor-pointer select-none"
                           >
                             {flexRender(
                               header.column.columnDef.header,
                               header.getContext(),
                             )}
-                            <SortIcon sorted={sorted} />
+                            <SortIcon
+                              sorted={sorted}
+                              sortIndex={sortIndex}
+                              showMultiSortIndex={
+                                enableMultiSort && activeSortingState.length > 1
+                              }
+                            />
                           </button>
                         ) : (
                           flexRender(
@@ -867,8 +1055,8 @@ export function DataTable<TData, TValue = any>({
                     ))}
                   </TableRow>
                 ))
-              ) : rows.length > 0 ? (
-                rows.map((row) => (
+              ) : visibleRows.length > 0 ? (
+                visibleRows.map((row) => (
                   <TableRow
                     key={row.id}
                     data-state={row.getIsSelected() && "selected"}
@@ -890,18 +1078,18 @@ export function DataTable<TData, TValue = any>({
                         onClick={
                           onCellClick
                             ? (e) => {
-                                if (
-                                  cell.column.id !== "__select__" &&
-                                  cell.column.id !== "__actions__"
-                                ) {
-                                  onCellClick(
-                                    cell.getValue(),
-                                    cell.column.id,
-                                    row.original,
-                                    e,
-                                  );
-                                }
+                              if (
+                                cell.column.id !== "__select__" &&
+                                cell.column.id !== "__actions__"
+                              ) {
+                                onCellClick(
+                                  cell.getValue(),
+                                  cell.column.id,
+                                  row.original,
+                                  e,
+                                );
                               }
+                            }
                             : undefined
                         }
                       >
@@ -931,7 +1119,7 @@ export function DataTable<TData, TValue = any>({
           {/* Count label */}
           <p className="shrink-0 text-xs text-muted-foreground">
             {totalCount != null
-              ? `Showing ${rows.length} of ${totalCount} result${totalCount !== 1 ? "s" : ""}`
+              ? `Showing ${visibleRows.length} of ${totalCount} result${totalCount !== 1 ? "s" : ""}`
               : !isServerPagination
                 ? `Page ${activePage} of ${activeTotalPages}`
                 : null}
@@ -963,10 +1151,7 @@ export function DataTable<TData, TValue = any>({
                 onValueChange={(v: string) => {
                   const size = Number(v);
                   table.setPageSize(size);
-
-                  if (onPageSizeChange) {
-                    onPageSizeChange(size);
-                  }
+                  onPageSizeChange?.(size);
                 }}
               >
                 <SelectTrigger className="h-8 w-20 text-xs">
