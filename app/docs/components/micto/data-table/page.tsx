@@ -670,11 +670,11 @@ export default async function DataTablePage() {
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-5 space-y-2.5">
               <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-semibold text-sm">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>React Compiler Warning & Directives (<code className="font-mono text-xs text-amber-600 dark:text-amber-300 font-bold px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20">"use no memo"</code>)</span>
+                <span>React Compiler Warning & Directives (<code className="font-mono text-xs text-amber-600 dark:text-amber-300 font-bold px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20">&quot;use no memo&quot;</code>)</span>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                <strong className="text-foreground">Do NOT remove the <code className="font-mono text-amber-600 dark:text-amber-300 font-semibold bg-amber-500/10 px-1 rounded text-[11px]">"use no memo";</code> directive</strong> at line 2 of <code className="font-mono text-xs bg-muted px-1 rounded text-foreground font-semibold">data-table.tsx</code>.
-                When using React 19 or the React Compiler (Forget compiler), automatic memoization of internal hooks can prevent TanStack Table's reactive state (sorting, search filters, pagination, and selection) from re-rendering the component.
+                <strong className="text-foreground">Do NOT remove the <code className="font-mono text-amber-600 dark:text-amber-300 font-semibold bg-amber-500/10 px-1 rounded text-[11px]">&quot;use no memo&quot;;</code> directive</strong> at line 2 of <code className="font-mono text-xs bg-muted px-1 rounded text-foreground font-semibold">data-table.tsx</code>.
+                When using React 19 or the React Compiler (Forget compiler), automatic memoization of internal hooks can prevent TanStack Table&apos;s reactive state (sorting, search filters, pagination, and selection) from re-rendering the component.
                 The directive explicitly instructs React Compiler to skip memoizing this table component so all state changes immediately update the DOM.
               </p>
             </div>
@@ -809,7 +809,7 @@ export default async function DataTablePage() {
                   In server mode, your backend sorts data. TanStack Table only needs a column <code className="font-mono text-[11px] text-primary">id</code> to match entries in the <code className="font-mono text-[10px] bg-muted px-1 rounded text-foreground">sorting</code> array (e.g. <code className="font-mono text-[10px] bg-muted px-1 rounded text-foreground">[{`{ id: "dept", desc: true }`}]</code>).
                 </p>
                 <p className="text-muted-foreground leading-relaxed">
-                  If a column doesn't use an <code className="font-mono text-[11px] text-primary">accessorKey</code>, you can still make it sortable by assigning an explicit <code className="font-mono text-[11px] text-primary">id</code> and setting <code className="font-mono text-[11px] text-primary">enableSorting: true</code>.
+                  If a column doesn&apos;t use an <code className="font-mono text-[11px] text-primary">accessorKey</code>, you can still make it sortable by assigning an explicit <code className="font-mono text-[11px] text-primary">id</code> and setting <code className="font-mono text-[11px] text-primary">enableSorting: true</code>.
                 </p>
               </div>
             </div>
