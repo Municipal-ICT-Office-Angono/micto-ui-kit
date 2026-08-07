@@ -7,6 +7,7 @@ import { getCode, highlightCode } from "@/lib/get-code";
 import { DocsHeader } from "@/components/docs-header";
 import { DocsSectionHeading } from "@/components/docs-section-heading";
 import DataTableDemo from "@/registry/new-york/example/data-table-demo";
+import { AlertTriangle } from "lucide-react";
 
 const installCommands = [
   {
@@ -19,11 +20,11 @@ const installCommands = [
   },
 ];
 
-
 const basicUsageCode = `import {
   DataTable,
   createColumnHelper,
   selectionColumn,
+  indexColumn,
   rowActionsColumn,
 } from "@/components/micto/data-table"
 import { ToolbarAction } from "@/components/micto/table-toolbar"
@@ -36,13 +37,14 @@ const col = createColumnHelper<Employee>()
 
 const columns = [
   selectionColumn<Employee>(),
+  indexColumn<Employee>(),
   col.accessor("name", { header: "Name" }),
   col.accessor("department", { header: "Department" }),
   rowActionsColumn<Employee>({
-    actions: () => [
-      { label: "View",   icon: Eye,    onClick: (r) => console.log(r) },
-      { label: "Edit",   icon: Pencil, onClick: (r) => console.log(r) },
-      { label: "Delete", icon: Trash2, variant: "destructive", onClick: (r) => console.log(r) },
+    actions: (row) => [
+      { label: "View", icon: Eye, onClick: (r) => console.log("View", r) },
+      { label: "Edit", icon: Pencil, onClick: (r) => console.log("Edit", r) },
+      { label: "Delete", icon: Trash2, variant: "destructive", onClick: (r) => console.log("Delete", r) },
     ],
   }),
 ]
@@ -57,7 +59,7 @@ export default function EmployeesPage() {
     <DataTable
       data={employees}
       columns={columns}
-      tableId="employees"
+      tableId="employees-list"
       enableRowSelection
       enableColumnVisibility
       pagination="client"
@@ -65,13 +67,13 @@ export default function EmployeesPage() {
       pageSizeOptions={[10, 25, 50]}
       toolbarProps={{
         actions: (
-          <Button>
-            <Plus className="mr-2 h-4 w-4" /> Add Employee
+          <Button size="sm">
+            <Plus className="mr-1.5 h-3.5 w-3.5" /> Add Employee
           </Button>
         ),
-        bulkActions: (rows) => (
+        bulkActions: (selectedRows) => (
           <ToolbarAction icon={Trash2} variant="destructive">
-            Delete {rows.length}
+            Delete {selectedRows.length} Selected
           </ToolbarAction>
         ),
       }}
@@ -108,11 +110,12 @@ export default function FlatTable() {
 const serverUsageCode = `import * as React from "react"
 import { DataTable, ColumnDef, SortingState } from "@/components/micto/data-table"
 
-type User = { id: string; name: string; email: string }
+type User = { id: string; name: string; email: string; role: string }
 
 const columns: ColumnDef<User>[] = [
   { accessorKey: "name", header: "Name" },
   { accessorKey: "email", header: "Email" },
+  { accessorKey: "role", header: "Role" },
 ]
 
 export default function ServerPaginatedTable() {
@@ -125,13 +128,25 @@ export default function ServerPaginatedTable() {
   const [sorting, setSorting] = React.useState<SortingState>([])
   const [search, setSearch] = React.useState("")
 
-  // Trigger data fetching in your component using page, pageSize, sorting, search...
+  // Fetch data whenever pagination, sorting, or search changes
+  React.useEffect(() => {
+    setIsLoading(true)
+    fetchUsers({ page, pageSize, sorting, search })
+      .then((res) => {
+        setData(res.data)
+        setTotalPages(res.totalPages)
+        setTotalCount(res.totalCount)
+      })
+      .finally(() => setIsLoading(false))
+  }, [page, pageSize, sorting, search])
 
   return (
     <DataTable
       data={data}
       columns={columns}
+      tableId="users-server-table"
       isLoading={isLoading}
+      getRowId={(row) => row.id} // Stable ID extractor for selection across server pages
       pagination="server"
       currentPage={page}
       totalPages={totalPages}
@@ -141,8 +156,55 @@ export default function ServerPaginatedTable() {
       pageSizeOptions={[10, 25, 50]}
       onPageSizeChange={setPageSize}
       manualSorting
+      sorting={sorting}
       onSortingChange={setSorting}
-      onSearchChange={setSearch} // debounced 300ms, fires your API
+      onSearchChange={setSearch} // Debounced automatically (default 300ms)
+    />
+  )
+}`;
+
+const multiSortUsageCode = `import * as React from "react"
+import { DataTable, createColumnHelper, SortingState } from "@/components/micto/data-table"
+
+type Product = {
+  id: string
+  productName: string // CamelCase column ID in React
+  categoryName: string
+  priceAmount: number
+}
+
+const col = createColumnHelper<Product>()
+
+const columns = [
+  col.accessor("productName", { header: "Product Name" }),
+  col.accessor("categoryName", { header: "Category" }),
+  col.accessor("priceAmount", { header: "Price" }),
+]
+
+export default function MultiSortTable({ products }: { products: Product[] }) {
+  const [sorting, setSorting] = React.useState<SortingState>([
+    { id: "category_name", desc: false },
+    { id: "price_amount", desc: true },
+  ])
+
+  return (
+    <DataTable
+      data={products}
+      columns={columns}
+      enableSorting
+      enableMultiSort // Shift + click column headers to multi-sort
+      manualSorting
+      sorting={sorting}
+      onSortingChange={setSorting}
+      // Maps client column IDs to database / API field names
+      getSortId={(columnId) => {
+        const map: Record<string, string> = {
+          productName: "product_name",
+          categoryName: "category_name",
+          priceAmount: "price_amount",
+        }
+        return map[columnId] ?? columnId
+      }}
     />
   )
 }`;
@@ -159,10 +221,10 @@ import { Button } from "@/components/ui/button"
 import { Plus, Eye, Pencil, Trash2 } from "lucide-react"
 
 type Employee = {
-  id: string;
-  name: string;
-  department: string;
-  deleted_at: string | null;
+  id: string
+  name: string
+  department: string
+  deleted_at: string | null
 }
 
 const col = createColumnHelper<Employee>()
@@ -172,18 +234,20 @@ const columns = [
   col.accessor("department", { header: "Department" }),
   rowActionsColumn<Employee>({
     actions: (row) => [
-      { label: "View Profile", icon: Eye,    onClick: (r) => router.get(\`/employees/\${r.id}\`) },
-      { label: "Edit",         icon: Pencil, onClick: (r) => router.get(\`/employees/\${r.id}/edit\`) },
-      { label: "Delete",       icon: Trash2, variant: "destructive", onClick: (r) => router.delete(\`/employees/\${r.id}\`) },
+      { label: "View Profile", icon: Eye, onClick: (r) => router.get(\`/employees/\${r.id}\`) },
+      { label: "Edit", icon: Pencil, onClick: (r) => router.get(\`/employees/\${r.id}/edit\`) },
+      { label: "Delete", icon: Trash2, variant: "destructive", onClick: (r) => router.delete(\`/employees/\${r.id}\`) },
     ],
   }),
 ]
 
-export default function EmployeesIndex({ records, filters }: {
-  records: { data: Employee[]; current_page: number; last_page: number; total: number };
-  filters: { search?: string; sorting?: unknown; trashed?: string; pageSize?: number };
+export default function EmployeesIndex({
+  records,
+  filters,
+}: {
+  records: { data: Employee[]; current_page: number; last_page: number; total: number }
+  filters: { search?: string; sorting?: unknown; trashed?: string; pageSize?: number }
 }) {
-  // Helper to update Inertia URL params while preserving page state/scroll
   const updateQuery = (newParams: Record<string, unknown>) => {
     router.get(
       window.location.pathname,
@@ -196,6 +260,8 @@ export default function EmployeesIndex({ records, filters }: {
     <DataTable
       data={records.data}
       columns={columns}
+      tableId="employees-inertia"
+      getRowId={(row) => row.id}
       pagination="server"
       currentPage={records.current_page}
       totalPages={records.last_page}
@@ -203,22 +269,21 @@ export default function EmployeesIndex({ records, filters }: {
       pageSize={Number(filters.pageSize ?? 10)}
       pageSizeOptions={[10, 25, 50]}
 
-      // Filter Handlers -> Triggers Inertia router.get()
+      // Synchronize events with Inertia URL query string
       onPageChange={(page) => updateQuery({ page })}
       onPageSizeChange={(pageSize) => updateQuery({ pageSize, page: 1 })}
       onSearchChange={(search) => updateQuery({ search, page: 1 })}
       onSortingChange={(sorting) => updateQuery({ sorting, page: 1 })}
 
-      // Trashed / Soft Delete Toggle
-      enableTrashed={true}
+      // Soft delete toggle
+      enableTrashed
       trashed={filters.trashed === "true"}
       onTrashedChange={(trashed) => updateQuery({ trashed, page: 1 })}
 
       toolbarProps={{
         actions: (
           <Button size="sm" className="h-8 text-xs" onClick={() => router.get("/employees/create")}>
-            <Plus className="size-3.5 mr-1.5" />
-            Add Employee
+            <Plus className="size-3.5 mr-1.5" /> Add Employee
           </Button>
         ),
       }}
@@ -227,9 +292,9 @@ export default function EmployeesIndex({ records, filters }: {
 }`;
 
 const columnFactoriesCode = `import {
-  selectionColumn,   // checkbox with select-all
-  indexColumn,       // row number (#)
-  rowActionsColumn,  // ⋮ actions dropdown
+  selectionColumn,   // Checkbox column with select-all header
+  indexColumn,       // Sequential row number (#) column
+  rowActionsColumn,  // Contextual dropdown menu column (⋮)
   createColumnHelper,
 } from "@/components/micto/data-table"
 import { Eye, Pencil, UserX, Trash2 } from "lucide-react"
@@ -239,14 +304,6 @@ type Employee = {
   name: string
   status: "active" | "inactive"
 }
-
-// Conceptual router & helper overrides
-const router = {
-  push: (path: string) => console.log("Navigate to", path),
-}
-const openEditModal = (employee: Employee) => console.log("Edit", employee)
-const deactivate = (employee: Employee) => console.log("Deactivate", employee)
-const deleteEmployee = (employee: Employee) => console.log("Delete", employee)
 
 const col = createColumnHelper<Employee>()
 
@@ -262,17 +319,17 @@ const columns = [
   }),
 
   rowActionsColumn<Employee>({
-    // actions receives the full row data object; use it to conditionally hide/disable
+    menuLabel: "Employee Actions",
     actions: (row) => [
-      { label: "View",       icon: Eye,    onClick: (r) => router.push(\`/employees/\${r.id}\`) },
-      { label: "Edit",       icon: Pencil, onClick: (r) => openEditModal(r) },
-      { label: "Deactivate", icon: UserX,  onClick: (r) => deactivate(r), separator: true },
+      { label: "View", icon: Eye, onClick: (r) => console.log("View", r) },
+      { label: "Edit", icon: Pencil, onClick: (r) => console.log("Edit", r) },
+      { label: "Deactivate", icon: UserX, onClick: (r) => console.log("Deactivate", r), separator: true },
       {
         label: "Delete",
         icon: Trash2,
         variant: "destructive",
-        disabled: row.status === "inactive",
-        onClick: (r) => deleteEmployee(r),
+        disabled: row.status === "inactive", // Conditionally disable actions
+        onClick: (r) => console.log("Delete", r),
       },
     ],
   }),
@@ -293,7 +350,6 @@ const trashedEmployees: Employee[] = [{ id: "2", name: "Maria Clara (Archived)" 
 export default function TrashedExample() {
   const [isTrashed, setIsTrashed] = React.useState(false)
 
-  // In client mode, swap data. In server mode, pass trashed parameter to API query
   const currentData = isTrashed ? trashedEmployees : activeEmployees
 
   return (
@@ -309,74 +365,152 @@ export default function TrashedExample() {
   )
 }`;
 
-// Props Tables
+const headlessUsageCode = `import { useDataTable, selectionColumn, ColumnDef } from "@/components/micto/data-table"
+import { flexRender } from "@tanstack/react-table"
+
+type Item = { id: string; name: string; status: string }
+
+export default function CustomTableLayout({ items }: { items: Item[] }) {
+  const columns: ColumnDef<Item>[] = [
+    selectionColumn<Item>(),
+    { accessorKey: "name", header: "Name" },
+    { accessorKey: "status", header: "Status" },
+  ]
+
+  const { table, selectedRows, globalFilter, setGlobalFilter } = useDataTable({
+    data: items,
+    columns,
+    tableId: "custom-headless-table",
+    pageSize: 5,
+    enableRowSelection: true,
+    getRowId: (row) => row.id,
+  })
+
+  return (
+    <div className="space-y-4">
+      <input
+        type="text"
+        value={globalFilter}
+        onChange={(e) => setGlobalFilter(e.target.value)}
+        placeholder="Filter items..."
+        className="rounded border p-2 text-sm"
+      />
+
+      <table className="w-full border-collapse">
+        <thead>
+          {table.getHeaderGroups().map((hg) => (
+            <tr key={hg.id}>
+              {hg.headers.map((h) => (
+                <th key={h.id} className="border-b p-2 text-left">
+                  {flexRender(h.column.columnDef.header, h.getContext())}
+                </th>
+              ))}
+            </tr>
+          ))}
+        </thead>
+        <tbody>
+          {table.getRowModel().rows.map((row) => (
+            <tr key={row.id}>
+              {row.getVisibleCells().map((cell) => (
+                <td key={cell.id} className="border-b p-2">
+                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <p className="text-xs text-muted-foreground">
+        Selected: {selectedRows.length} item(s)
+      </p>
+    </div>
+  )
+}`;
+
+// Props Reference Tables
 
 const coreProps = [
-  { name: "data", type: "TData[]", default: "", description: "Array of row objects. Generic works with any shape." },
-  { name: "columns", type: "ColumnDef<TData, any>[]", default: "", description: "TanStack Table column definitions. Use createColumnHelper or the built-in factories." },
-  { name: "tableId", type: "string", default: "undefined", description: "Unique key for this table instance. When set, column visibility state is persisted to localStorage." },
-  { name: "isLoading", type: "boolean", default: "false", description: "Renders skeleton rows matching the column layout instead of data rows." },
-  { name: "loadingRowCount", type: "number", default: "5", description: "Number of skeleton placeholder rows shown during loading." },
-  { name: "emptyState", type: "ReactNode", default: "built-in", description: "Custom zero-state content. Defaults to a search icon with 'No results found' message." },
+  { name: "data", type: "TData[]", default: "-", description: "Array of row objects. Fully generic to support any data structure." },
+  { name: "columns", type: "ColumnDef<TData, any>[]", default: "-", description: "TanStack Table column definitions. Use createColumnHelper or built-in column factories." },
+  { name: "tableId", type: "string", default: "undefined", description: "Unique key for this table instance. Enables automatic localStorage column visibility persistence." },
+  { name: "isLoading", type: "boolean", default: "false", description: "Renders skeleton rows matching the column structure during data fetching." },
+  { name: "loadingRowCount", type: "number", default: "5", description: "Number of skeleton placeholder rows to render when isLoading is true." },
+  { name: "emptyState", type: "ReactNode", default: "DefaultEmptyState", description: "Custom zero-state component rendered when data array is empty or search returns 0 rows." },
+  { name: "tableRef", type: "React.RefObject<Table<TData> | null>", default: "undefined", description: "Ref forwarded to the underlying TanStack Table instance for advanced programmatic access." },
 ];
 
 const toolbarProps = [
-  { name: "enableToolbar", type: "boolean", default: "true", description: "Set to false to completely hide the toolbar component." },
-  { name: "toolbar", type: "ReactNode | false", default: "undefined", description: "Full custom toolbar override. Pass false to hide the toolbar entirely." },
-  { name: "toolbarProps.filters", type: "ReactNode", default: "undefined", description: "Extra filter controls placed left of the search input inside the built-in toolbar." },
-  { name: "toolbarProps.activeFiltersCount", type: "number", default: "undefined", description: "Count of currently active filters, used to show a reset button or indicator." },
-  { name: "toolbarProps.actions", type: "ReactNode", default: "undefined", description: "Right-side action buttons (e.g. Add button) shown when no rows are selected." },
-  { name: "toolbarProps.bulkActions", type: "ReactNode | (rows: TData[]) => ReactNode", default: "undefined", description: "Actions shown in the bulk tray when rows are selected. Receives selected rows when passed as a function." },
-  { name: "toolbarProps.toolbarVariant", type: "'inline' | 'floating'", default: "'inline'", description: "Controls how the toolbar renders bulk actions morphing inline or as a floating dock." },
+  { name: "enableToolbar", type: "boolean", default: "true", description: "Set to false to hide the top toolbar container entirely." },
+  { name: "toolbar", type: "ReactNode | false", default: "undefined", description: "Full custom toolbar component override. Pass false to disable built-in TableToolbar." },
+  { name: "toolbarProps.filters", type: "ReactNode", default: "undefined", description: "Custom filter inputs or select dropdowns rendered left of the search bar." },
+  { name: "toolbarProps.activeFiltersCount", type: "number", default: "undefined", description: "Count of currently active custom filters used to display a reset indicator button." },
+  { name: "toolbarProps.onResetFilters", type: "() => void", default: "undefined", description: "Callback fired when the active filter reset button is clicked." },
+  { name: "toolbarProps.actions", type: "ReactNode", default: "undefined", description: "Right-aligned action buttons (e.g. Add, Export) displayed when no rows are selected." },
+  { name: "toolbarProps.bulkActions", type: "ReactNode | ((selectedRows: TData[]) => ReactNode)", default: "undefined", description: "Action buttons displayed in the toolbar bulk tray when one or more rows are selected." },
+  { name: "toolbarProps.toolbarVariant", type: "'inline' | 'floating'", default: "'inline'", description: "Controls whether bulk actions morph inline inside the toolbar or float at the bottom." },
 ];
 
 const searchProps = [
-  { name: "enableSearch", type: "boolean", default: "true", description: "Shows the built-in global search input inside the toolbar." },
-  { name: "searchPlaceholder", type: "string", default: "'Search...'", description: "Placeholder text for the search input." },
-  { name: "initialSearch", type: "string", default: "''", description: "Initial value for the search input/filter." },
-  { name: "onSearchChange", type: "(value: string) => void", default: "undefined", description: "Debounced (300ms) callback for server-side search. Client-side filtering is automatic when omitted." },
+  { name: "enableSearch", type: "boolean", default: "true", description: "Shows the built-in search input in the toolbar." },
+  { name: "searchPlaceholder", type: "string", default: "'Search...'", description: "Placeholder text rendered in the global search input field." },
+  { name: "initialSearch", type: "string", default: "''", description: "Initial value pre-filled into the search input." },
+  { name: "onSearchChange", type: "(value: string) => void", default: "undefined", description: "Debounced callback for server-side search. When omitted, client-side global filtering runs automatically." },
+  { name: "searchDebounceMs", type: "number", default: "300", description: "Debounce delay in milliseconds before onSearchChange is invoked." },
+  { name: "resetPageOnFilterChange", type: "boolean", default: "true", description: "Automatically resets client page index to 0 when filtered result set changes to prevent blank page state." },
 ];
 
 const paginationProps = [
-  { name: "pagination", type: "false | 'client' | 'server'", default: "'client'", description: "false = no pagination. client = TanStack manages pages. server = you control state." },
-  { name: "currentPage", type: "number", default: "undefined", description: "Active page number (1-indexed). Required in server mode." },
-  { name: "totalPages", type: "number", default: "undefined", description: "Total number of pages. Required in server mode." },
-  { name: "totalCount", type: "number", default: "undefined", description: "Total row count shown in the footer label." },
-  { name: "onPageChange", type: "(page: number) => void", default: "undefined", description: "Called when the user navigates to a different page." },
-  { name: "pageSize", type: "number", default: "10", description: "Initial number of rows per page." },
-  { name: "pageSizeOptions", type: "number[]", default: "undefined", description: "If provided, renders a 'Rows per page' selector in the footer. Example: [10, 25, 50]." },
-  { name: "onPageSizeChange", type: "(size: number) => void", default: "undefined", description: "Called when the user changes the rows-per-page selection." },
+  { name: "pagination", type: "false | 'client' | 'server'", default: "'client'", description: "Mode control: 'client' = in-memory pagination; 'server' = backend controlled; false = flat table." },
+  { name: "currentPage", type: "number", default: "undefined", description: "Current active page index (1-based). Required when pagination='server'." },
+  { name: "totalPages", type: "number", default: "undefined", description: "Total page count calculated by server. Required when pagination='server'." },
+  { name: "totalCount", type: "number", default: "undefined", description: "Total row count displayed in the footer summary label." },
+  { name: "onPageChange", type: "(page: number) => void", default: "undefined", description: "Callback triggered when the user navigates between pages." },
+  { name: "pageSize", type: "number", default: "10", description: "Number of rows per page." },
+  { name: "pageSizeOptions", type: "number[]", default: "undefined", description: "Renders a 'Rows per page' selector dropdown in the footer (e.g. [10, 25, 50])." },
+  { name: "onPageSizeChange", type: "(size: number) => void", default: "undefined", description: "Callback triggered when the user changes the page size." },
 ];
 
-const interactionProps = [
-  { name: "enableSorting", type: "boolean", default: "true", description: "Enables sortable column headers with sort direction icons." },
-  { name: "manualSorting", type: "boolean", default: "false", description: "Set true for server-side sorting. Disables client-side sort logic." },
-  { name: "initialSorting", type: "SortingState", default: "[]", description: "Initial sorting configuration." },
-  { name: "onSortingChange", type: "(sorting: SortingState) => void", default: "undefined", description: "Called when sort state changes. Use with manualSorting to trigger server requests." },
-  { name: "enableColumnVisibility", type: "boolean", default: "false", description: "Adds a 'Columns' toggle button to the toolbar for showing/hiding columns." },
-  { name: "initialColumnVisibility", type: "VisibilityState", default: "{}", description: "Initial column visibility configuration." },
-  { name: "enableRowSelection", type: "boolean | (row) => boolean", default: "false", description: "Enables checkbox column. Pass a function to conditionally enable per row." },
-  { name: "onRowSelectionChange", type: "(rows: TData[]) => void", default: "undefined", description: "Called whenever the row selection set changes. Receives full row objects." },
-  { name: "onRowClick", type: "(row: TData, event) => void", default: "undefined", description: "Called when a row is clicked. Adds cursor-pointer and hover highlight. Ignored on checkbox/action cells." },
-  { name: "onCellClick", type: "(value, columnId, row, event) => void", default: "undefined", description: "Called when a specific cell is clicked. Useful for clipboard copy or inline drill-down." },
+const sortingProps = [
+  { name: "enableSorting", type: "boolean", default: "true", description: "Enables click-to-sort behavior on sortable column headers." },
+  { name: "manualSorting", type: "boolean", default: "false", description: "Set to true for server-side sorting (disables client-side sorting logic)." },
+  { name: "sorting", type: "SortingState", default: "undefined", description: "Controlled sorting state array ([{ id, desc }]). Takes priority over internal state." },
+  { name: "initialSorting", type: "SortingState", default: "[]", description: "Initial sorting configuration for uncontrolled mode." },
+  { name: "onSortingChange", type: "(sorting: SortingState) => void", default: "undefined", description: "Callback fired when column sorting state changes." },
+  { name: "enableMultiSort", type: "boolean", default: "false", description: "Allows multi-column sorting via Shift+Click header. Displays multi-sort rank badges (1, 2)." },
+  { name: "getSortId", type: "(columnId: string) => string", default: "identity", description: "Maps React column ID to backend database field name for server sorting (e.g. camelCase -> snake_case)." },
+];
+
+const selectionProps = [
+  { name: "enableRowSelection", type: "boolean | ((row: Row<TData>) => boolean)", default: "false", description: "Enables checkbox column. Pass a function for conditional per-row selection logic." },
+  { name: "onRowSelectionChange", type: "(rows: TData[]) => void", default: "undefined", description: "Callback fired whenever selection state changes. Receives full TData row objects." },
+  { name: "getRowId", type: "(row: TData, index: number) => string", default: "undefined", description: "Stable unique ID extractor (e.g. row => row.id). Strongly recommended for server pagination with selection." },
+];
+
+const visibilityProps = [
+  { name: "enableColumnVisibility", type: "boolean", default: "false", description: "Renders a 'Columns' toggle dropdown in the toolbar." },
+  { name: "initialColumnVisibility", type: "VisibilityState", default: "{}", description: "Initial visible/hidden state configuration for columns." },
 ];
 
 const trashedProps = [
-  { name: "enableTrashed", type: "boolean", default: "false", description: "Adds a 'Show Trashed' toggle button to the toolbar for viewing archived/soft-deleted records." },
-  { name: "trashed", type: "boolean", default: "undefined", description: "Controlled trashed state. When omitted, internal state is managed automatically." },
-  { name: "onTrashedChange", type: "(trashed: boolean) => void", default: "undefined", description: "Called when the user toggles the trashed filter. Server mode re-fetches data." },
-  { name: "trashedLabel", type: "string", default: "'Show Trashed'", description: "Label for the inactive toggle button." },
-  { name: "trashedActiveLabel", type: "string", default: "'Viewing Trashed'", description: "Label for the active tinted badge toggle." },
+  { name: "enableTrashed", type: "boolean", default: "false", description: "Renders a soft-delete / archived records toggle button in the toolbar." },
+  { name: "trashed", type: "boolean", default: "undefined", description: "Controlled state for viewing archived/trashed items." },
+  { name: "onTrashedChange", type: "(trashed: boolean) => void", default: "undefined", description: "Callback fired when the user toggles active vs trashed views." },
+  { name: "trashedLabel", type: "string", default: "'Show Trashed'", description: "Label for the inactive trashed toggle button." },
+  { name: "trashedActiveLabel", type: "string", default: "'Viewing Trashed'", description: "Label for the active trashed toggle button." },
+];
+
+const interactionProps = [
+  { name: "onRowClick", type: "(row: TData, event) => void", default: "undefined", description: "Callback fired when clicking a table row. Adds hover highlighting and pointer cursor." },
+  { name: "onCellClick", type: "(value, columnId, row, event) => void", default: "undefined", description: "Callback fired when clicking a specific cell (ignored on selection & actions cells)." },
 ];
 
 const presentationProps = [
-  { name: "density", type: "'compact' | 'default' | 'comfortable'", default: "'default'", description: "Controls row height and font size. compact=xs padding, comfortable=relaxed padding." },
-  { name: "stickyHeader", type: "boolean", default: "false", description: "Makes the table header sticky on scroll. Best for long tables inside a bounded container." },
-  { name: "className", type: "string", default: "undefined", description: "Additional CSS classes for the outer wrapper div." },
-  { name: "tableClassName", type: "string", default: "undefined", description: "Additional CSS classes for the table container border/card." },
-  { name: "tableRef", type: "React.RefObject<Table<TData> | null>", default: "undefined", description: "Ref forwarded to the raw TanStack Table instance for power user access." },
+  { name: "density", type: "'compact' | 'default' | 'comfortable'", default: "'default'", description: "Controls vertical padding and font size ('compact' = xs padding, 'comfortable' = relaxed)." },
+  { name: "stickyHeader", type: "boolean", default: "false", description: "Fixes table header to the top during vertical scrolling in scrollable containers." },
+  { name: "className", type: "string", default: "undefined", description: "Custom CSS classes for the top-level outer wrapper container." },
+  { name: "tableClassName", type: "string", default: "undefined", description: "Custom CSS classes for the inner table container border/card." },
 ];
-
 
 export default async function DataTablePage() {
   const previewRawCode = getCode("registry/new-york/example/data-table-demo.tsx");
@@ -384,9 +518,11 @@ export default async function DataTablePage() {
   const basicUsageHtml = await highlightCode(basicUsageCode, "tsx");
   const flatUsageHtml = await highlightCode(flatUsageCode, "tsx");
   const serverUsageHtml = await highlightCode(serverUsageCode, "tsx");
+  const multiSortUsageHtml = await highlightCode(multiSortUsageCode, "tsx");
   const inertiaUsageHtml = await highlightCode(inertiaUsageCode, "tsx");
   const trashedUsageHtml = await highlightCode(trashedUsageCode, "tsx");
   const columnFactoriesHtml = await highlightCode(columnFactoriesCode, "tsx");
+  const headlessUsageHtml = await highlightCode(headlessUsageCode, "tsx");
 
   const headerBadges = (
     <>
@@ -397,7 +533,10 @@ export default async function DataTablePage() {
         TanStack Table v8
       </Badge>
       <Badge variant="outline" className="rounded-md px-2 py-0.5 text-[11px] uppercase tracking-wider border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium">
-        Generic
+        Generic TData
+      </Badge>
+      <Badge variant="outline" className="rounded-md px-2 py-0.5 text-[11px] uppercase tracking-wider border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium">
+        Server & Client
       </Badge>
     </>
   );
@@ -406,7 +545,7 @@ export default async function DataTablePage() {
     <div className="mx-auto max-w-4xl space-y-12 pb-20 mt-8">
       <DocsHeader
         title="Data Table"
-        description="A fully-featured, generic data table built on TanStack Table v8. Supports server/client pagination, sorting, global search, column visibility with localStorage persistence, row selection, bulk actions, trashed/archived record filter toggle, and skeleton loading all opt-in."
+        description="A comprehensive, type-safe data table built on TanStack Table v8. Built for enterprise applications with client/server pagination, multi-sort, global search, column visibility persistence, row selection, bulk action bars, soft-delete record toggles, and customizable density."
         badges={headerBadges}
       />
       <div className="space-y-16">
@@ -415,18 +554,18 @@ export default async function DataTablePage() {
         <section className="space-y-6">
           <DocsSectionHeading
             title="Interactive Demo"
-            description="Three variants shown: full-featured with selection and bulk actions, flat with no pagination, and a simple filtered list."
+            description="Explore the interactive variants: full-featured with row selection & bulk actions, flat without pagination, and simple filtered list."
           />
           <ComponentPreview code={previewRawCode} html={previewHtml}>
             <DataTableDemo />
           </ComponentPreview>
         </section>
 
-        {/* Features & Props Matrix */}
+        {/* Capabilities & Features Overview */}
         <section className="space-y-6">
           <DocsSectionHeading
-            title="Features & Props Matrix"
-            description="Quick reference mapping of DataTable capabilities to their enabling properties and helpers."
+            title="Features Matrix"
+            description="High-level summary of DataTable capabilities and their corresponding configuration properties."
           />
           <div className="rounded-xl border overflow-hidden shadow-sm bg-background">
             <table className="w-full text-left border-collapse">
@@ -434,220 +573,173 @@ export default async function DataTablePage() {
                 <tr className="border-b bg-muted/50">
                   <th className="px-4 py-3 text-xs font-bold text-foreground/80 lowercase tracking-tight">Feature</th>
                   <th className="px-4 py-3 text-xs font-bold text-foreground/80 lowercase tracking-tight">Enabling Props / Helpers</th>
-                  <th className="px-4 py-3 text-xs font-bold text-foreground/80 lowercase tracking-tight">Default</th>
+                  <th className="px-4 py-3 text-xs font-bold text-foreground/80 lowercase tracking-tight">Default Mode</th>
                   <th className="px-4 py-3 text-xs font-bold text-foreground/80 lowercase tracking-tight">Description</th>
                 </tr>
               </thead>
               <tbody className="divide-y text-xs">
                 <tr className="hover:bg-muted/5">
-                  <td className="px-4 py-3 font-semibold text-foreground">Client-Side Pagination</td>
-                  <td className="px-4 py-3 font-mono text-primary/80">
-                    {"pagination=\"client\""}
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground/70">{"\"client\""}</td>
-                  <td className="px-4 py-3 text-muted-foreground">Automatic in-memory pagination handled by TanStack Table.</td>
+                  <td className="px-4 py-3 font-semibold text-foreground">Client Pagination</td>
+                  <td className="px-4 py-3 font-mono text-primary/80">{"pagination=\"client\""}</td>
+                  <td className="px-4 py-3 text-muted-foreground/70">Default</td>
+                  <td className="px-4 py-3 text-muted-foreground">In-memory automatic paging handled by TanStack Table engine.</td>
                 </tr>
                 <tr className="hover:bg-muted/5">
-                  <td className="px-4 py-3 font-semibold text-foreground">Server-Side Pagination</td>
+                  <td className="px-4 py-3 font-semibold text-foreground">Server Pagination</td>
                   <td className="px-4 py-3 font-mono text-primary/80">
                     {"pagination=\"server\""}<br />
                     {"currentPage, totalPages, totalCount"}<br />
-                    {"onPageChange, onPageSizeChange"}
+                    {"getRowId"}
                   </td>
-                  <td className="px-4 py-3 text-muted-foreground/70">-</td>
-                  <td className="px-4 py-3 text-muted-foreground">Delegates pagination calculations to a database/API. Required for large datasets.</td>
+                  <td className="px-4 py-3 text-muted-foreground/70">Opt-in</td>
+                  <td className="px-4 py-3 text-muted-foreground">Backend driven paging with stable row identity preservation.</td>
                 </tr>
                 <tr className="hover:bg-muted/5">
-                  <td className="px-4 py-3 font-semibold text-foreground">Client-Side Sorting</td>
+                  <td className="px-4 py-3 font-semibold text-foreground">Multi-Column Sorting</td>
                   <td className="px-4 py-3 font-mono text-primary/80">
-                    {"enableSorting={true}"}
+                    {"enableSorting={true}"}<br />
+                    {"enableMultiSort={true}"}<br />
+                    {"getSortId"}
                   </td>
-                  <td className="px-4 py-3 text-muted-foreground/70">{"true"}</td>
-                  <td className="px-4 py-3 text-muted-foreground">Interactive sorting by clicking column headers. Handled automatically in-memory.</td>
-                </tr>
-                <tr className="hover:bg-muted/5">
-                  <td className="px-4 py-3 font-semibold text-foreground">Server-Side Sorting</td>
-                  <td className="px-4 py-3 font-mono text-primary/80">
-                    {"manualSorting={true}"}<br />
-                    {"onSortingChange"}
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground/70">{"false"}</td>
-                  <td className="px-4 py-3 text-muted-foreground">Bypasses client-side sorting and triggers a callback when sorting state changes.</td>
+                  <td className="px-4 py-3 text-muted-foreground/70">Single sort</td>
+                  <td className="px-4 py-3 text-muted-foreground">Shift+Click header multi-sorting with visual rank indicators (1, 2) and API field mapping.</td>
                 </tr>
                 <tr className="hover:bg-muted/5">
                   <td className="px-4 py-3 font-semibold text-foreground">Global Search</td>
                   <td className="px-4 py-3 font-mono text-primary/80">
                     {"enableSearch={true}"}<br />
-                    {"onSearchChange"} (optional)
+                    {"onSearchChange, searchDebounceMs"}
                   </td>
-                  <td className="px-4 py-3 text-muted-foreground/70">{"true"}</td>
-                  <td className="px-4 py-3 text-muted-foreground">Global filter input. If `onSearchChange` is provided, debounces input by 300ms for API queries.</td>
+                  <td className="px-4 py-3 text-muted-foreground/70">Enabled (300ms)</td>
+                  <td className="px-4 py-3 text-muted-foreground">Automatic client filtering or debounced backend search with automatic Page 1 reset.</td>
                 </tr>
                 <tr className="hover:bg-muted/5">
-                  <td className="px-4 py-3 font-semibold text-foreground">Row Selection & Bulk Actions</td>
+                  <td className="px-4 py-3 font-semibold text-foreground">Row Selection & Bulk Bar</td>
                   <td className="px-4 py-3 font-mono text-primary/80">
                     {"enableRowSelection={true}"}<br />
                     {"selectionColumn<T>()"}<br />
                     {"toolbarProps.bulkActions"}
                   </td>
-                  <td className="px-4 py-3 text-muted-foreground/70">{"false"}</td>
-                  <td className="px-4 py-3 text-muted-foreground">Allows multi-row checking. Shows a contextual bulk actions tray (inline or floating).</td>
+                  <td className="px-4 py-3 text-muted-foreground/70">Disabled</td>
+                  <td className="px-4 py-3 text-muted-foreground">Selectable rows with header select-all and inline or floating bulk action tray.</td>
                 </tr>
                 <tr className="hover:bg-muted/5">
-                  <td className="px-4 py-3 font-semibold text-foreground">Column Visibility Persistence</td>
+                  <td className="px-4 py-3 font-semibold text-foreground">Visibility Persistence</td>
                   <td className="px-4 py-3 font-mono text-primary/80">
                     {"enableColumnVisibility={true}"}<br />
-                    {"tableId=\"unique_key\""}
+                    {"tableId=\"unique-key\""}
                   </td>
-                  <td className="px-4 py-3 text-muted-foreground/70">{"false"}</td>
-                  <td className="px-4 py-3 text-muted-foreground">Renders a columns dropdown toggle. Persists toggled state to `localStorage` keyed by `tableId`.</td>
+                  <td className="px-4 py-3 text-muted-foreground/70">Disabled</td>
+                  <td className="px-4 py-3 text-muted-foreground">Column show/hide menu with automatic localStorage persistence per table key.</td>
                 </tr>
                 <tr className="hover:bg-muted/5">
-                  <td className="px-4 py-3 font-semibold text-foreground">Soft-Delete (Trashed) Records</td>
+                  <td className="px-4 py-3 font-semibold text-foreground">Soft-Delete (Trashed) Mode</td>
                   <td className="px-4 py-3 font-mono text-primary/80">
                     {"enableTrashed={true}"}<br />
                     {"trashed, onTrashedChange"}
                   </td>
-                  <td className="px-4 py-3 text-muted-foreground/70">{"false"}</td>
-                  <td className="px-4 py-3 text-muted-foreground">Toggles viewing archived or deleted items, displaying safety warning banners.</td>
+                  <td className="px-4 py-3 text-muted-foreground/70">Disabled</td>
+                  <td className="px-4 py-3 text-muted-foreground">Toolbar toggle badge for viewing archived/deleted items with safety warning banner.</td>
                 </tr>
                 <tr className="hover:bg-muted/5">
-                  <td className="px-4 py-3 font-semibold text-foreground">Skeleton Loading States</td>
+                  <td className="px-4 py-3 font-semibold text-foreground">Skeleton Loading</td>
                   <td className="px-4 py-3 font-mono text-primary/80">
                     {"isLoading={true}"}<br />
                     {"loadingRowCount={5}"}
                   </td>
-                  <td className="px-4 py-3 text-muted-foreground/70">{"false"}</td>
-                  <td className="px-4 py-3 text-muted-foreground">Renders skeleton animation placeholders instead of rows to reflect initial load state.</td>
+                  <td className="px-4 py-3 text-muted-foreground/70">Disabled</td>
+                  <td className="px-4 py-3 text-muted-foreground">Animated skeleton placeholder rows structured to match exact column count.</td>
                 </tr>
               </tbody>
             </table>
           </div>
         </section>
 
-        {/* Installation */}
+        {/* Installation & React Compiler Notice */}
         <section className="space-y-6">
           <DocsSectionHeading
             title="Installation"
-            description="Install the core DataTable component. The useTableQuery hook is a separate optional install."
+            description="Add the Data Table component and its dependencies to your project."
           />
           <div className="space-y-4">
-            <p className="text-sm font-medium text-foreground">Core component</p>
             <div className="rounded-xl border bg-muted/40 p-1">
               <InstallCommandTabs commands={installCommands} defaultValue="pnpm" />
+            </div>
+
+            {/* React Compiler Directive Alert */}
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-5 space-y-2.5">
+              <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-semibold text-sm">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>React Compiler Warning & Directives (<code className="font-mono text-xs text-amber-600 dark:text-amber-300 font-bold px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20">"use no memo"</code>)</span>
+              </div>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                <strong className="text-foreground">Do NOT remove the <code className="font-mono text-amber-600 dark:text-amber-300 font-semibold bg-amber-500/10 px-1 rounded text-[11px]">"use no memo";</code> directive</strong> at line 2 of <code className="font-mono text-xs bg-muted px-1 rounded text-foreground font-semibold">data-table.tsx</code>.
+                When using React 19 or the React Compiler (Forget compiler), automatic memoization of internal hooks can prevent TanStack Table's reactive state (sorting, search filters, pagination, and selection) from re-rendering the component.
+                The directive explicitly instructs React Compiler to skip memoizing this table component so all state changes immediately update the DOM.
+              </p>
             </div>
           </div>
         </section>
 
-        {/* Basic Usage */}
+        {/* Built-in Column Factories */}
         <section className="space-y-6">
           <DocsSectionHeading
-            title="Basic Usage"
-            description="Define columns with createColumnHelper, add built-in factories, and pass everything to DataTable."
-          />
-          <div className="overflow-hidden rounded-xl border">
-            <CodeBlock code={basicUsageCode} html={basicUsageHtml} language="tsx" />
-          </div>
-        </section>
-
-        {/* Flat Table */}
-        <section className="space-y-6">
-          <DocsSectionHeading
-            title="Flat Table (No Pagination)"
-            description="For small datasets like deduction lists, DTR daily logs, or readonly summaries just the table, nothing else."
-          />
-          <div className="overflow-hidden rounded-xl border">
-            <CodeBlock code={flatUsageCode} html={flatUsageHtml} language="tsx" />
-          </div>
-        </section>
-
-        {/* Server Pagination */}
-        <section className="space-y-6">
-          <DocsSectionHeading
-            title="Server-Side Mode"
-            description="Own the page, sort, and search state yourself. DataTable renders the UI, you provide the data fetching logic."
-          />
-          <div className="overflow-hidden rounded-xl border">
-            <CodeBlock code={serverUsageCode} html={serverUsageHtml} language="tsx" />
-          </div>
-        </section>
-
-        {/* Inertia.js Mode */}
-        <section className="space-y-6">
-          <DocsSectionHeading
-            title="Laravel Inertia.js Mode"
-            description="Seamlessly bind Laravel paginators to DataTable. All search, sort, and trashed filter events update the URL via Inertia router.get() with preserveState."
-          />
-          <div className="overflow-hidden rounded-xl border">
-            <CodeBlock code={inertiaUsageCode} html={inertiaUsageHtml} language="tsx" />
-          </div>
-        </section>
-
-
-        {/* Trashed Usage */}
-        <section className="space-y-6">
-          <DocsSectionHeading
-            title="Trashed / Archived Toggle"
-            description="Toggle soft-deleted records in and out of the active view. Shows an indicator pill in the toolbar and a dismissible warning banner when viewing archived data."
-          />
-          <div className="overflow-hidden rounded-xl border">
-            <CodeBlock code={trashedUsageCode} html={trashedUsageHtml} language="tsx" />
-          </div>
-        </section>
-
-        {/* Column Factories */}
-        <section className="space-y-6">
-          <DocsSectionHeading
-            title="Column Factories"
-            description="Three pre-built column factories ship with the component so you never write checkbox, row number, or actions columns from scratch again."
+            title="Built-in Column Factories"
+            description="Pre-built helper functions eliminate boilerplate for checkboxes, row numbers, and dropdown action menus."
           />
           
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="rounded-xl border p-5 space-y-3 bg-muted/20">
               <div className="flex items-center justify-between">
-                <Badge variant="outline" className="border-primary/20 bg-primary/5 text-primary">Selection Column</Badge>
+                <Badge variant="outline" className="border-primary/20 bg-primary/5 text-primary font-medium">
+                  Selection Column
+                </Badge>
                 <code className="text-[10px] text-muted-foreground font-mono bg-muted/50 px-1.5 py-0.5 rounded">__select__</code>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
                 Helper: <code className="text-primary font-mono font-semibold">selectionColumn&lt;T&gt;()</code>
               </p>
               <ul className="text-xs space-y-2 text-muted-foreground list-disc pl-4">
-                <li>Fixed width of <strong className="text-foreground">40px</strong></li>
-                <li>Displays a header checkbox to select/deselect all rows on the page</li>
-                <li>Stops row click event propagation automatically to prevent accidental row selection</li>
-                <li>Disabled from sorting or visibility hiding behaviors</li>
+                <li>Fixed size width of <strong className="text-foreground">40px</strong></li>
+                <li>Header checkbox with page select-all and indeterminate state</li>
+                <li>Row checkbox with event propagation stop to avoid triggering row clicks</li>
+                <li>Excluded from column sorting and hiding toggle menus</li>
               </ul>
             </div>
 
             <div className="rounded-xl border p-5 space-y-3 bg-muted/20">
               <div className="flex items-center justify-between">
-                <Badge variant="outline" className="border-primary/20 bg-primary/5 text-primary">Index Column</Badge>
+                <Badge variant="outline" className="border-primary/20 bg-primary/5 text-primary font-medium">
+                  Index Column
+                </Badge>
                 <code className="text-[10px] text-muted-foreground font-mono bg-muted/50 px-1.5 py-0.5 rounded">__index__</code>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
                 Helper: <code className="text-primary font-mono font-semibold">indexColumn&lt;T&gt;()</code>
               </p>
               <ul className="text-xs space-y-2 text-muted-foreground list-disc pl-4">
-                <li>Fixed width of <strong className="text-foreground">50px</strong></li>
-                <li>Renders a 1-indexed row number (#) that matches the current layout row order</li>
-                <li>Uses <code className="font-mono text-[10px] bg-muted px-1 rounded text-foreground font-semibold">tabular-nums</code> CSS styling to ensure clean vertical alignment</li>
-                <li>Disabled from sorting or visibility hiding behaviors</li>
+                <li>Fixed size width of <strong className="text-foreground">50px</strong></li>
+                <li>Sequential row counter (<strong className="text-foreground">#</strong>) relative to current page display</li>
+                <li>Styled with <code className="font-mono text-[10px] bg-muted px-1 rounded text-foreground font-semibold">tabular-nums</code> for numeric vertical alignment</li>
+                <li>Excluded from column sorting and hiding toggle menus</li>
               </ul>
             </div>
 
             <div className="rounded-xl border p-5 space-y-3 bg-muted/20">
               <div className="flex items-center justify-between">
-                <Badge variant="outline" className="border-primary/20 bg-primary/5 text-primary">Row Actions Column</Badge>
+                <Badge variant="outline" className="border-primary/20 bg-primary/5 text-primary font-medium">
+                  Row Actions Column
+                </Badge>
                 <code className="text-[10px] text-muted-foreground font-mono bg-muted/50 px-1.5 py-0.5 rounded">__actions__</code>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
                 Helper: <code className="text-primary font-mono font-semibold">rowActionsColumn&lt;T&gt;()</code>
               </p>
               <ul className="text-xs space-y-2 text-muted-foreground list-disc pl-4">
-                <li>Fixed width of <strong className="text-foreground">50px</strong></li>
-                <li>Renders a vertical ellipsis menu containing custom icons, labels, callbacks, and separators</li>
-                <li>Supports conditional disabling, destructive variants, and item visibility filtering</li>
-                <li>Disabled from sorting or visibility hiding behaviors</li>
+                <li>Fixed size width of <strong className="text-foreground">50px</strong></li>
+                <li>Renders a dropdown menu (⋮) populated via callback receiving full row object</li>
+                <li>Supports icons, destructive styling, separators, disabled state, and item filtering</li>
+                <li>Excluded from column sorting and hiding toggle menus</li>
               </ul>
             </div>
           </div>
@@ -657,45 +749,178 @@ export default async function DataTablePage() {
           </div>
         </section>
 
-        {/* Props: Core */}
+        {/* Basic Usage */}
         <section className="space-y-6">
-          <DocsSectionHeading title="Core Props" description="Required and identity configuration." />
+          <DocsSectionHeading
+            title="Basic Usage (Client-Side)"
+            description="Client-side pagination, sorting, search, column visibility persistence, and bulk selection."
+          />
+          <div className="overflow-hidden rounded-xl border">
+            <CodeBlock code={basicUsageCode} html={basicUsageHtml} language="tsx" />
+          </div>
+        </section>
+
+        {/* Server-Side Mode */}
+        <section className="space-y-6">
+          <DocsSectionHeading
+            title="Server-Side Mode"
+            description="Delegate pagination, search debouncing, and sorting to your backend database or API. Use getRowId for stable row selection across pages."
+          />
+          <div className="overflow-hidden rounded-xl border">
+            <CodeBlock code={serverUsageCode} html={serverUsageHtml} language="tsx" />
+          </div>
+        </section>
+
+        {/* Multi-Column Sorting & Field Mapping */}
+        <section className="space-y-6">
+          <DocsSectionHeading
+            title="Multi-Column Sorting & Accessor Key Rules"
+            description="Enable enableMultiSort for Shift+Click multi-column sorting. Learn why accessor keys are required for client vs server sorting."
+          />
+          
+          {/* Accessor Key & Sorting Rules Breakdown */}
+          <div className="rounded-xl border p-5 space-y-4 bg-muted/20">
+            <div className="flex items-center gap-2">
+              <Badge variant="outline" className="border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold text-xs">
+                Important Concept
+              </Badge>
+              <h4 className="text-xs font-bold text-foreground">Sorting Accessor & ID Requirements</h4>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="space-y-2 rounded-lg border bg-background p-4">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-foreground">Client-Side Sorting</span>
+                  <Badge variant="secondary" className="text-[10px]">Requires Accessor</Badge>
+                </div>
+                <p className="text-muted-foreground leading-relaxed">
+                  TanStack Table sorts rows in memory by comparing extracted row values. Therefore, a column <strong className="text-foreground">must have an accessor</strong> (<code className="font-mono text-[11px] text-primary">accessorKey</code> or <code className="font-mono text-[11px] text-primary">col.accessor()</code>).
+                </p>
+                <p className="text-muted-foreground leading-relaxed">
+                  Columns without accessors (e.g. custom display columns or <code className="font-mono text-[11px] text-primary">col.display()</code>) cannot extract values, so <code className="font-mono text-[11px] text-foreground font-semibold">header.column.getCanSort()</code> evaluates to <code className="font-mono text-[11px] text-destructive">false</code>.
+                </p>
+              </div>
+
+              <div className="space-y-2 rounded-lg border bg-background p-4">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-foreground">Server-Side Sorting (<code className="font-mono text-[11px] text-primary">manualSorting</code>)</span>
+                  <Badge variant="secondary" className="text-[10px]">Requires Column ID</Badge>
+                </div>
+                <p className="text-muted-foreground leading-relaxed">
+                  In server mode, your backend sorts data. TanStack Table only needs a column <code className="font-mono text-[11px] text-primary">id</code> to match entries in the <code className="font-mono text-[10px] bg-muted px-1 rounded text-foreground">sorting</code> array (e.g. <code className="font-mono text-[10px] bg-muted px-1 rounded text-foreground">[{`{ id: "dept", desc: true }`}]</code>).
+                </p>
+                <p className="text-muted-foreground leading-relaxed">
+                  If a column doesn't use an <code className="font-mono text-[11px] text-primary">accessorKey</code>, you can still make it sortable by assigning an explicit <code className="font-mono text-[11px] text-primary">id</code> and setting <code className="font-mono text-[11px] text-primary">enableSorting: true</code>.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border">
+            <CodeBlock code={multiSortUsageCode} html={multiSortUsageHtml} language="tsx" />
+          </div>
+        </section>
+
+        {/* Laravel Inertia.js Mode */}
+        <section className="space-y-6">
+          <DocsSectionHeading
+            title="Laravel Inertia.js Integration"
+            description="Bind Laravel paginators directly to DataTable. Page changes, search, sorting, and soft-delete filters update the URL with state preservation."
+          />
+          <div className="overflow-hidden rounded-xl border">
+            <CodeBlock code={inertiaUsageCode} html={inertiaUsageHtml} language="tsx" />
+          </div>
+        </section>
+
+        {/* Flat Table */}
+        <section className="space-y-6">
+          <DocsSectionHeading
+            title="Flat Table (No Pagination or Toolbar)"
+            description="Compact, minimal display for small datasets like deduction summaries or daily log lists."
+          />
+          <div className="overflow-hidden rounded-xl border">
+            <CodeBlock code={flatUsageCode} html={flatUsageHtml} language="tsx" />
+          </div>
+        </section>
+
+        {/* Soft Delete / Trashed Usage */}
+        <section className="space-y-6">
+          <DocsSectionHeading
+            title="Soft-Delete / Trashed Records Toggle"
+            description="Seamlessly view archived or soft-deleted records. Displays an active indicator badge in the toolbar and a protective banner above the table."
+          />
+          <div className="overflow-hidden rounded-xl border">
+            <CodeBlock code={trashedUsageCode} html={trashedUsageHtml} language="tsx" />
+          </div>
+        </section>
+
+        {/* Headless Hook Usage */}
+        <section className="space-y-6">
+          <DocsSectionHeading
+            title="Headless Hook (useDataTable)"
+            description="When building custom layouts, use the exported useDataTable React hook directly to get state management for sorting, filtering, selection, and visibility."
+          />
+          <div className="overflow-hidden rounded-xl border">
+            <CodeBlock code={headlessUsageCode} html={headlessUsageHtml} language="tsx" />
+          </div>
+        </section>
+
+        {/* Props Reference: Core */}
+        <section className="space-y-6">
+          <DocsSectionHeading title="Core Props" description="Essential setup, generic data binding, and skeleton loading." />
           <PropsTable data={coreProps} />
         </section>
 
-        {/* Props: Toolbar */}
+        {/* Props Reference: Toolbar */}
         <section className="space-y-6">
-          <DocsSectionHeading title="Toolbar Props" description="Configure the built-in TableToolbar or replace it entirely." />
+          <DocsSectionHeading title="Toolbar & Bulk Actions Props" description="Configure filters, custom actions, and bulk selection trays." />
           <PropsTable data={toolbarProps} />
         </section>
 
-        {/* Props: Search */}
+        {/* Props Reference: Search */}
         <section className="space-y-6">
-          <DocsSectionHeading title="Search Props" description="Single internal search input client-side automatic, server-side debounced callback." />
+          <DocsSectionHeading title="Search & Filter Props" description="Global filter configuration, search debouncing, and filter reset behavior." />
           <PropsTable data={searchProps} />
         </section>
 
-        {/* Props: Pagination */}
+        {/* Props Reference: Pagination */}
         <section className="space-y-6">
-          <DocsSectionHeading title="Pagination Props" description="Three modes: off, client-managed, or server-controlled." />
+          <DocsSectionHeading title="Pagination Props" description="Client and server pagination configuration." />
           <PropsTable data={paginationProps} />
         </section>
 
-        {/* Props: Interactions */}
+        {/* Props Reference: Sorting */}
         <section className="space-y-6">
-          <DocsSectionHeading title="Interaction Props" description="Sorting, column visibility, row selection, and click handlers." />
-          <PropsTable data={interactionProps} />
+          <DocsSectionHeading title="Sorting Props" description="Single & multi-column sorting, manual backend sorting, and column ID field mappers." />
+          <PropsTable data={sortingProps} />
         </section>
 
-        {/* Props: Trashed Filter */}
+        {/* Props Reference: Selection & Identity */}
         <section className="space-y-6">
-          <DocsSectionHeading title="Trashed Filter Props" description="Optional toggle for soft-deleted / archived records." />
+          <DocsSectionHeading title="Row Selection & Identity Props" description="Row selection behavior and stable getRowId extractor." />
+          <PropsTable data={selectionProps} />
+        </section>
+
+        {/* Props Reference: Column Visibility */}
+        <section className="space-y-6">
+          <DocsSectionHeading title="Column Visibility Props" description="Toggle menu and persistent localStorage key." />
+          <PropsTable data={visibilityProps} />
+        </section>
+
+        {/* Props Reference: Trashed Filter */}
+        <section className="space-y-6">
+          <DocsSectionHeading title="Soft-Delete / Trashed Filter Props" description="Archived records toggle button and status banner." />
           <PropsTable data={trashedProps} />
         </section>
 
-        {/* Props: Presentation */}
+        {/* Props Reference: Interactions */}
         <section className="space-y-6">
-          <DocsSectionHeading title="Presentation Props" description="Row density, sticky header, and styling overrides." />
+          <DocsSectionHeading title="Interaction Props" description="Row and cell click handlers." />
+          <PropsTable data={interactionProps} />
+        </section>
+
+        {/* Props Reference: Presentation */}
+        <section className="space-y-6">
+          <DocsSectionHeading title="Presentation Props" description="Density modes, sticky headers, and styling overrides." />
           <PropsTable data={presentationProps} />
         </section>
 
@@ -703,5 +928,3 @@ export default async function DataTablePage() {
     </div>
   );
 }
-
-

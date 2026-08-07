@@ -122,7 +122,7 @@ export interface DataTableProps<TData, TValue = any> {
   columns: ColumnDef<TData, TValue>[];
 
   // Identity (localStorage key for column visibility persistence)
-  tableId: string;
+  tableId?: string;
 
   // Loading & Empty
   isLoading?: boolean;
