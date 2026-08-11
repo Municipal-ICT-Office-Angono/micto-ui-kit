@@ -5,7 +5,7 @@
  * @description A beautiful reactive grid toolbar that smoothly morphs filters into bulk action trays.
  * @categories react, component
  */
-import { X, SlidersHorizontal } from "lucide-react";
+import { X, SlidersHorizontal, RotateCcw } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import * as React from "react";
 import { Badge } from "@/components/ui/badge";
@@ -182,19 +182,20 @@ export function TableToolbar({
                         Filter list by the following attributes.
                       </p>
                     </div>
-                    {activeFiltersCount > 0 && onResetFilters && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={onResetFilters}
-                        className="h-auto p-0 text-xs font-normal text-muted-foreground hover:text-foreground shrink-0"
-                      >
-                        Reset
-                      </Button>
-                    )}
                   </div>
                   <div className="flex flex-col gap-3 [&_button]:w-full! [&_input]:w-full! **:data-[slot=select-trigger]:w-full! [&>div]:w-full! [&>div]:flex-col! [&>div]:items-stretch! [&>div]:gap-3! [&>div>div]:w-full!">
                     {filters}
+                    {onResetFilters && activeFiltersCount > 0 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={onResetFilters}
+                        className="w-full h-8 text-xs font-normal text-muted-foreground hover:text-destructive hover:border-destructive/30 mt-1"
+                      >
+                        <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                        Clear Filters ({activeFiltersCount})
+                      </Button>
+                    )}
                   </div>
                 </PopoverContent>
               </Popover>
@@ -292,7 +293,10 @@ export function TableToolbar({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={onResetFilters}
+                      onClick={
+                        // onResetFilters
+                        () => console.log("test")
+                      }
                       className="h-auto p-0 text-xs font-normal text-muted-foreground hover:text-foreground shrink-0"
                     >
                       Reset

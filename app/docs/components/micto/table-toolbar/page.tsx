@@ -140,6 +140,12 @@ const toolbarPropsData = [
     description: "Number of active filters, displayed as a badge next to the Filters trigger button.",
   },
   {
+    name: "onResetFilters",
+    type: "() => void",
+    default: "undefined",
+    description: "Callback for the Clear Filters button shown below the filter controls when activeFiltersCount is greater than 0.",
+  },
+  {
     name: "actions",
     type: "ReactNode",
     default: "undefined",
