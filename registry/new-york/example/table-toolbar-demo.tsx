@@ -80,9 +80,14 @@ export default function TableToolbarDemo() {
   const allSelected =
     filteredCitizens.length > 0 && selectedIds.length === filteredCitizens.length;
 
+  const handleResetFilters = () => {
+    setStatusFilter("all");
+    setMunicipalityFilter("all");
+  };
+
   return (
     <div className="w-full max-w-3xl mx-auto py-2 space-y-6">
-      
+
       {/* Dynamic Selector to Switch Layout Styles */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 rounded-xl border border-border bg-card/65 p-4 shadow-xs">
         <div className="leading-tight space-y-1 text-center sm:text-left">
@@ -94,18 +99,17 @@ export default function TableToolbarDemo() {
             Switch variants to compare Inline Morphing vs. Bottom Floating Dock systems.
           </p>
         </div>
-        
+
         <div className="flex bg-muted p-1 rounded-lg border text-xs gap-1 font-medium select-none">
           <button
             onClick={() => {
               setViewVariant("inline");
               setSelectedIds([]);
             }}
-            className={`px-3 py-1.5 rounded-md transition-all ${
-              viewVariant === "inline"
-                ? "bg-background text-foreground shadow-xs font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
+            className={`px-3 py-1.5 rounded-md transition-all ${viewVariant === "inline"
+              ? "bg-background text-foreground shadow-xs font-semibold"
+              : "text-muted-foreground hover:text-foreground"
+              }`}
           >
             Inline Morph
           </button>
@@ -114,11 +118,10 @@ export default function TableToolbarDemo() {
               setViewVariant("floating");
               setSelectedIds([]);
             }}
-            className={`px-3 py-1.5 rounded-md transition-all ${
-              viewVariant === "floating"
-                ? "bg-background text-foreground shadow-xs font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
+            className={`px-3 py-1.5 rounded-md transition-all ${viewVariant === "floating"
+              ? "bg-background text-foreground shadow-xs font-semibold"
+              : "text-muted-foreground hover:text-foreground"
+              }`}
           >
             Floating Dock
           </button>
@@ -126,9 +129,10 @@ export default function TableToolbarDemo() {
       </div>
 
       <div className="space-y-4 rounded-xl border border-border bg-card p-6 shadow-xs">
-        
+
         {/* THE TABLE TOOLBAR WORKSPACE */}
         <TableToolbar
+          onResetFilters={() => { handleResetFilters() }}
           selectedCount={selectedIds.length}
           onClearSelection={() => setSelectedIds([])}
           variant={viewVariant}
@@ -182,7 +186,7 @@ export default function TableToolbarDemo() {
             </div>
           }
           activeFiltersCount={activeFiltersCount}
-          
+
           /* Standard Right Actions (Active when selectedCount === 0) */
           actions={
             <>
@@ -190,7 +194,7 @@ export default function TableToolbarDemo() {
               <ToolbarAction icon={Plus} variant="default">Add Member</ToolbarAction>
             </>
           }
-          
+
           /* Bulk Operations (Active when selectedCount > 0) */
           bulkActions={
             <>
@@ -235,9 +239,8 @@ export default function TableToolbarDemo() {
                   return (
                     <tr
                       key={citizen.id}
-                      className={`transition-colors hover:bg-muted/5 ${
-                        isChecked ? "bg-primary/3" : ""
-                      }`}
+                      className={`transition-colors hover:bg-muted/5 ${isChecked ? "bg-primary/3" : ""
+                        }`}
                     >
                       <td className="p-3 w-10 text-center">
                         <input
@@ -259,11 +262,10 @@ export default function TableToolbarDemo() {
                       <td className="p-3">
                         <Badge
                           variant="outline"
-                          className={`text-[10px] py-0.5 px-2 rounded-md ${
-                            citizen.status === "active"
-                              ? "bg-emerald-500/10 border-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold"
-                              : "bg-amber-500/10 border-amber-500/10 text-amber-600 dark:text-amber-400 font-semibold"
-                          }`}
+                          className={`text-[10px] py-0.5 px-2 rounded-md ${citizen.status === "active"
+                            ? "bg-emerald-500/10 border-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold"
+                            : "bg-amber-500/10 border-amber-500/10 text-amber-600 dark:text-amber-400 font-semibold"
+                            }`}
                         >
                           {citizen.status}
                         </Badge>
