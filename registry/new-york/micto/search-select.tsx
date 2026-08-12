@@ -9,7 +9,6 @@ import { Check, ChevronsUpDown, X } from "lucide-react";
 import * as React from "react";
 
 import { Badge } from "@/components/ui/badge";
-
 import {
   Command,
   CommandEmpty,
@@ -27,18 +26,22 @@ import { cn } from "@/lib/utils";
 
 // --- Types ---
 
+export type SearchSelectSize = "compact" | "default" | "large";
+
 export interface SearchSelectOption {
   value: string;
   label: string;
   description?: string;
   avatar?: string;
-
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 export interface SearchSelectProps {
   /** Mode A: The static list of values to search locally */
   options?: SearchSelectOption[];
+
+  /** Seed/Initial options for async mode to populate labels before search runs */
+  initialOptions?: SearchSelectOption[];
 
   /** Mode B: Fired when typing. Returns a promise resolving list of search results. */
   onSearch?: (query: string) => Promise<SearchSelectOption[]>;
@@ -47,8 +50,7 @@ export interface SearchSelectProps {
   value?: string | string[];
 
   /** Event fired when selections change */
-
-  onChange?: (value: any) => void;
+  onChange?: (value: string | string[] | undefined) => void;
 
   /** Support selecting multiple options simultaneously */
   multiple?: boolean;
@@ -60,8 +62,51 @@ export interface SearchSelectProps {
 
   /** Disable the entire combobox selection */
   disabled?: boolean;
+
+  /** Size variant: 'compact' (h-8 matches Input), 'default' (min-h-10), or 'large' (min-h-12) */
+  size?: SearchSelectSize;
+
   className?: string;
 }
+
+// --- Size Variant Configurations ---
+
+const sizeStyles: Record<
+  SearchSelectSize,
+  {
+    container: string;
+    text: string;
+    badge: string;
+    badgeClose: string;
+    icon: string;
+    avatar: string;
+  }
+> = {
+  compact: {
+    container: "h-8 min-h-8 px-2.5 py-1 text-xs",
+    text: "text-xs font-normal",
+    badge: "py-0 pr-0.5 pl-1.5 text-[11px]",
+    badgeClose: "h-3 w-3",
+    icon: "h-3.5 w-3.5",
+    avatar: "h-3.5 w-3.5",
+  },
+  default: {
+    container: "h-auto min-h-10 px-3 py-2 text-sm",
+    text: "text-sm font-normal",
+    badge: "py-0.5 pr-1 pl-2 text-xs",
+    badgeClose: "h-3 w-3",
+    icon: "h-4 w-4",
+    avatar: "h-4 w-4",
+  },
+  large: {
+    container: "h-auto min-h-12 px-4 py-2.5 text-base md:text-sm",
+    text: "text-base md:text-sm font-normal",
+    badge: "py-1 pr-1.5 pl-2.5 text-sm",
+    badgeClose: "h-4 w-4",
+    icon: "h-5 w-5",
+    avatar: "h-5 w-5",
+  },
+};
 
 // --- Debounce Hook (Zero-Dependency) ---
 
@@ -80,6 +125,7 @@ function useDebounce<T>(value: T, delay = 300): T {
 
 export function SearchSelect({
   options = [],
+  initialOptions = [],
   onSearch,
   value,
   onChange,
@@ -88,22 +134,110 @@ export function SearchSelect({
   searchPlaceholder = "Search...",
   emptyMessage = "No results found.",
   disabled = false,
+  size = "default",
   className,
 }: SearchSelectProps) {
   const [open, setOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
-  const [searchResults, setSearchResults] =
-    React.useState<SearchSelectOption[]>(options);
+  const [searchResults, setSearchResults] = React.useState<
+    SearchSelectOption[]
+  >([]);
+  const [persistedOptions, setPersistedOptions] = React.useState<
+    SearchSelectOption[]
+  >([]);
   const [isLoading, setIsLoading] = React.useState(false);
+
+  const attemptedValuesRef = React.useRef(new Set<string>());
+  const styles = sizeStyles[size] ?? sizeStyles.default;
+
+  // Derived map of all known options across props, search results, and persisted selections
+  const allKnownOptions = React.useMemo(() => {
+    const map = new Map<string, SearchSelectOption>();
+    for (const opt of [
+      ...options,
+      ...initialOptions,
+      ...persistedOptions,
+      ...searchResults,
+    ]) {
+      if (opt?.value != null) {
+        map.set(String(opt.value), opt);
+      }
+    }
+    return map;
+  }, [options, initialOptions, persistedOptions, searchResults]);
+
+  // Normalized selected values as array of strings
+  const selectedValues = React.useMemo(() => {
+    if (value === undefined || value === null || value === "") {
+      return [];
+    }
+
+    const arr = Array.isArray(value) ? value : [value];
+    return arr.map(String);
+  }, [value]);
+
+  // Helper to safely append new search results to persisted options
+  const mergePersistedOptions = React.useCallback(
+    (newItems: SearchSelectOption[]) => {
+      if (!newItems || newItems.length === 0) return;
+      setPersistedOptions((prev) => {
+        const existingMap = new Map(prev.map((o) => [String(o.value), o]));
+        let added = false;
+        for (const item of newItems) {
+          if (item?.value != null && !existingMap.has(String(item.value))) {
+            existingMap.set(String(item.value), item);
+            added = true;
+          }
+        }
+        return added ? Array.from(existingMap.values()) : prev;
+      });
+    },
+    [],
+  );
+
+  // Pre-fetch default options if onSearch is defined and selected values are missing from cache
+  React.useEffect(() => {
+    if (!onSearch || selectedValues.length === 0) {
+      return;
+    }
+
+    const unattemptedMissing = selectedValues.filter(
+      (val) =>
+        !allKnownOptions.has(val) && !attemptedValuesRef.current.has(val),
+    );
+
+    if (unattemptedMissing.length === 0) {
+      return;
+    }
+
+    for (const val of unattemptedMissing) {
+      attemptedValuesRef.current.add(val);
+    }
+
+    let isMounted = true;
+    const fetchInitial = async () => {
+      try {
+        const results = await onSearch("");
+        if (isMounted && results?.length) {
+          mergePersistedOptions(results);
+        }
+      } catch (err) {
+        console.error("SearchSelect initial fetch error:", err);
+      }
+    };
+
+    void fetchInitial();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [selectedValues, onSearch, allKnownOptions, mergePersistedOptions]);
 
   const debouncedQuery = useDebounce(searchQuery, 300);
 
-  // We use derived state instead of syncing options to state via useEffect
-  const displayedOptions = onSearch ? searchResults : options;
-
-  // Handle Async Searching
+  // Handle Async Searching (when dropdown menu is open)
   React.useEffect(() => {
-    if (!onSearch) {
+    if (!onSearch || !open) {
       return;
     }
 
@@ -116,6 +250,7 @@ export function SearchSelect({
 
         if (isMounted) {
           setSearchResults(results);
+          mergePersistedOptions(results);
         }
       } catch (error) {
         console.error("SearchSelect fetching error:", error);
@@ -131,18 +266,37 @@ export function SearchSelect({
     return () => {
       isMounted = false;
     };
-  }, [debouncedQuery, onSearch]);
+  }, [debouncedQuery, onSearch, open, mergePersistedOptions]);
 
-  // Selection state helpers
-  const selectedValues = React.useMemo(() => {
-    if (!value) {
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (disabled) {
+      setOpen(false);
+      return;
+    }
+    setOpen(nextOpen);
+    if (!nextOpen) {
+      setSearchQuery("");
+    }
+  };
+
+  // Determine displayed options for the command list
+  const displayedOptions = React.useMemo(() => {
+    if (!onSearch) {
+      return options;
+    }
+    if (searchResults.length > 0) {
+      return searchResults;
+    }
+    if (searchQuery.trim() !== "") {
       return [];
     }
-
-    return Array.isArray(value) ? value : [value];
-  }, [value]);
+    return options.length > 0 ? options : initialOptions;
+  }, [onSearch, options, searchResults, searchQuery, initialOptions]);
 
   const handleSelect = (itemValue: string) => {
+    if (disabled) {
+      return;
+    }
     if (multiple) {
       const alreadySelected = selectedValues.includes(itemValue);
       const nextValue = alreadySelected
@@ -151,11 +305,14 @@ export function SearchSelect({
       onChange?.(nextValue);
     } else {
       onChange?.(itemValue);
-      setOpen(false);
+      handleOpenChange(false);
     }
   };
 
   const handleRemove = (itemValue: string, e: React.MouseEvent) => {
+    if (disabled) {
+      return;
+    }
     e.stopPropagation();
     e.preventDefault();
 
@@ -168,31 +325,27 @@ export function SearchSelect({
 
   // Resolve matching Option labels for rendering
   const getSelectedLabels = React.useMemo(() => {
-    // Merge options and searchResults to match currently selected values
-    const allKnown = [...options, ...searchResults];
-    const uniqueKnown = Array.from(
-      new Map(allKnown.map((item) => [item.value, item])).values(),
-    );
-
     return selectedValues.map((val) => {
-      const found = uniqueKnown.find((o) => o.value === val);
-
-      return found ? found : { value: val, label: val };
+      const cached = allKnownOptions.get(val);
+      return cached ? cached : { value: val, label: val };
     });
-  }, [selectedValues, options, searchResults]);
+  }, [selectedValues, allKnownOptions]);
 
   return (
-    <Popover open={open} onOpenChange={setOpen} modal={true}>
-      <PopoverTrigger asChild>
+    <Popover open={disabled ? false : open} onOpenChange={handleOpenChange} modal={true}>
+      <PopoverTrigger asChild disabled={disabled}>
         <div
           role="combobox"
-          aria-expanded={open}
+          aria-expanded={disabled ? false : open}
+          aria-disabled={disabled}
           aria-controls="radix-combobox"
-          // aria-disabled={disabled}
           tabIndex={disabled ? -1 : 0}
           className={cn(
-            "flex h-auto min-h-10 w-full min-w-0 cursor-pointer items-center justify-between rounded-lg border border-input bg-background px-3 py-2 text-left text-sm font-normal shadow-xs ring-offset-background transition-colors hover:bg-muted/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden",
-            disabled && "cursor-not-allowed opacity-50 hover:bg-transparent",
+            "flex w-full min-w-0 items-center justify-between rounded-lg border border-input bg-background font-normal shadow-xs ring-offset-background transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden",
+            styles.container,
+            disabled
+              ? "cursor-not-allowed opacity-50 pointer-events-none hover:bg-transparent"
+              : "cursor-pointer hover:bg-muted/10",
             selectedValues.length === 0 && "text-muted-foreground",
             className,
           )}
@@ -204,66 +357,82 @@ export function SearchSelect({
           }}
           onKeyDown={(e) => {
             if (disabled) {
+              e.preventDefault();
               return;
             }
 
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
-              setOpen((prev) => !prev);
+              handleOpenChange(!open);
             }
           }}
         >
           <div className="flex flex-1 min-w-0 flex-wrap items-center gap-1.5">
             {getSelectedLabels.length === 0 ? (
-              <span>{placeholder}</span>
+              <span className={styles.text}>{placeholder}</span>
             ) : multiple ? (
               getSelectedLabels.map((item) => (
                 <Badge
                   key={item.value}
                   variant="secondary"
-                  className="flex max-w-[200px] items-center gap-1 rounded-md border border-muted-foreground/10 py-0.5 pr-1 pl-2 text-xs font-medium"
+                  className={cn(
+                    "flex max-w-50 items-center gap-1 rounded-md border border-muted-foreground/10 font-medium",
+                    styles.badge,
+                  )}
                 >
                   <span className="truncate">{item.label}</span>
                   <button
                     type="button"
-                    className="ml-0.5 rounded-full p-0.5 text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground"
-                    onClick={(e) => handleRemove(item.value, e)}
+                    disabled={disabled}
+                    className={cn(
+                      "ml-0.5 rounded-full p-0.5 text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground",
+                      disabled && "cursor-not-allowed opacity-50 pointer-events-none",
+                    )}
+                    onClick={(e) => {
+                      if (disabled) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        return;
+                      }
+                      handleRemove(item.value, e);
+                    }}
                     onKeyDown={(e) => {
+                      if (disabled) return;
                       if (e.key === "Enter") {
-                        handleRemove(item.value, e as any);
+                        handleRemove(item.value, (e as unknown) as React.MouseEvent);
                       }
                     }}
                   >
-                    <X className="h-3 w-3" />
+                    <X className={styles.badgeClose} />
                   </button>
                 </Badge>
               ))
             ) : (
               <div className="flex min-w-0 items-center gap-2">
                 {getSelectedLabels[0]?.avatar && (
-                  <>
-                    <img
-                      src={getSelectedLabels[0].avatar}
-                      alt={getSelectedLabels[0].label}
-                      className="h-4 w-4 rounded-full object-cover"
-                    />
-                  </>
+                  <img
+                    src={getSelectedLabels[0].avatar}
+                    alt={getSelectedLabels[0].label}
+                    className={cn("rounded-full object-cover", styles.avatar)}
+                  />
                 )}
-                <span className="truncate">{getSelectedLabels[0]?.label}</span>
+                <span className={cn("truncate", styles.text)}>{getSelectedLabels[0]?.label}</span>
               </div>
             )}
           </div>
-          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+          <ChevronsUpDown className={cn("ml-2 shrink-0 opacity-50", styles.icon)} />
         </div>
       </PopoverTrigger>
+
       <PopoverContent
         className="w-(--radix-popover-trigger-width) overflow-hidden rounded-xl border p-0 shadow-xl"
         align="start"
       >
         <Command
+          className="p-0"
           shouldFilter={!onSearch}
-          filter={(value, search, keywords) => {
-            const extendValue = value + " " + (keywords ?? []).join(" ");
+          filter={(val, search, keywords) => {
+            const extendValue = val + " " + (keywords ?? []).join(" ");
 
             if (extendValue.toLowerCase().includes(search.toLowerCase())) {
               return 1;
@@ -278,7 +447,7 @@ export function SearchSelect({
             onValueChange={setSearchQuery}
             className="h-10 border-none focus:ring-0"
           />
-          <CommandList className="max-h-[300px] overflow-y-auto p-1">
+          <CommandList className="max-h-75 overflow-y-auto p-1">
             {isLoading ? (
               <div className="flex flex-col gap-2.5 px-4 py-6">
                 {/* Visual Premium Skeletons */}
@@ -302,27 +471,26 @@ export function SearchSelect({
                 <CommandEmpty className="py-6 text-center text-sm text-muted-foreground">
                   {emptyMessage}
                 </CommandEmpty>
-                <CommandGroup>
+                <CommandGroup className="p-0">
                   {displayedOptions.map((item) => {
-                    const isSelected = selectedValues.includes(item.value);
+                    const itemValueStr = String(item.value);
+                    const isSelected = selectedValues.includes(itemValueStr);
 
                     return (
                       <CommandItem
-                        key={item.value}
-                        value={item.value}
+                        key={itemValueStr}
+                        value={itemValueStr}
                         keywords={[item.label, item.description || ""]}
-                        onSelect={() => handleSelect(item.value)}
+                        onSelect={() => handleSelect(itemValueStr)}
                         className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2.5 hover:bg-accent data-[selected=true]:bg-accent"
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-3">
                           {item.avatar && (
-                            <>
-                              <img
-                                src={item.avatar}
-                                alt={item.label}
-                                className="h-8 w-8 shrink-0 rounded-full border border-muted object-cover"
-                              />
-                            </>
+                            <img
+                              src={item.avatar}
+                              alt={item.label}
+                              className="h-8 w-8 shrink-0 rounded-full border border-muted object-cover"
+                            />
                           )}
                           <div className="flex min-w-0 flex-col leading-tight">
                             <span className="truncate text-sm font-medium text-foreground">
@@ -350,3 +518,4 @@ export function SearchSelect({
     </Popover>
   );
 }
+

@@ -406,6 +406,23 @@
         "hook",
         "global"
       ]
+    },
+    {
+      "name": "micto/sample-card",
+      "type": "registry:component",
+      "title": "Sample Card",
+      "description": "A professional LGU component.",
+      "files": [
+        {
+          "path": "registry/new-york/micto/sample-card.tsx",
+          "type": "registry:component",
+          "target": "@components/micto/sample-card.tsx"
+        }
+      ],
+      "categories": [
+        "react",
+        "component"
+      ]
     }
   ]
 }

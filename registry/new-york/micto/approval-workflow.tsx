@@ -568,7 +568,7 @@ export function ApprovalWorkflowBuilder({
               options={approverOptions}
               onSearch={onResolveApprovers}
               value={step.approvers.map((a) => a.id)}
-              onChange={(values: string[] | string) => {
+              onChange={(values: string[] | string | undefined) => {
                 const selected = Array.isArray(values) ? values : values ? [values] : [];
                 const optionMap = new Map(approverOptions.map((opt) => [opt.value, opt]));
                 updateStep(idx, {

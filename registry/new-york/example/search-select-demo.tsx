@@ -1,7 +1,7 @@
-﻿"use client";
+"use client";
 
 import * as React from "react";
-import { SearchSelect } from "@/components/micto/search-select";
+import { SearchSelect, SearchSelectSize } from "@/components/micto/search-select";
 
 // --- Mock Data ---
 
@@ -51,21 +51,57 @@ const mockCities = [
 export default function SearchSelectDemo() {
   const [role, setRole] = React.useState<string>("manager");
   const [assignees, setAssignees] = React.useState<string[]>(["nehry", "clara"]);
+  const [asyncCity, setAsyncCity] = React.useState<string>("angono");
+  const [size, setSize] = React.useState<SearchSelectSize>("default");
+  const [isDisabled, setIsDisabled] = React.useState(false);
 
   // Async search simulator
   const handleCitySearch = async (query: string) => {
-    // Simulate real API latency
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await new Promise((resolve) => setTimeout(resolve, 800));
 
     if (!query) return mockCities;
-    return mockCities.filter((city) =>
-      city.label.toLowerCase().includes(query.toLowerCase()) ||
-      city.description.toLowerCase().includes(query.toLowerCase())
+    return mockCities.filter(
+      (city) =>
+        city.label.toLowerCase().includes(query.toLowerCase()) ||
+        city.description.toLowerCase().includes(query.toLowerCase())
     );
   };
 
   return (
-    <div className="w-full max-w-xl mx-auto py-4 space-y-12">
+    <div className="w-full max-w-xl mx-auto py-4 space-y-10">
+      {/* Interactive Controls Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-muted/30 p-4">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold text-foreground">Size Variant:</span>
+          <div className="flex gap-1 bg-background p-1 rounded-lg border border-border text-xs">
+            {(["compact", "default", "large"] as SearchSelectSize[]).map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => setSize(s)}
+                className={`px-2.5 py-1 rounded-md font-medium capitalize transition-all ${
+                  size === s
+                    ? "bg-primary text-primary-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground cursor-pointer">
+          <input
+            type="checkbox"
+            checked={isDisabled}
+            onChange={(e) => setIsDisabled(e.target.checked)}
+            className="rounded border-border text-primary focus:ring-primary h-4 w-4"
+          />
+          Disable Comboboxes
+        </label>
+      </div>
+
       {/* 1. Single Select with Subtext Description */}
       <div className="space-y-4 rounded-xl border border-border bg-card p-6 shadow-sm">
         <div className="flex flex-col gap-1.5">
@@ -81,7 +117,9 @@ export default function SearchSelectDemo() {
           <SearchSelect
             options={staticRoles}
             value={role}
-            onChange={(val) => setRole(val)}
+            onChange={(val) => setRole(val as string)}
+            size={size}
+            disabled={isDisabled}
             placeholder="Select user access role..."
             searchPlaceholder="Filter roles..."
           />
@@ -102,27 +140,34 @@ export default function SearchSelectDemo() {
           <SearchSelect
             options={mockUsers}
             value={assignees}
-            onChange={(val) => setAssignees(val)}
+            onChange={(val) => setAssignees(val as string[])}
             multiple
+            size={size}
+            disabled={isDisabled}
             placeholder="Assign members..."
             searchPlaceholder="Filter members..."
           />
         </div>
       </div>
 
-      {/* 3. Simulated Async Fetching */}
+      {/* 3. Simulated Async Fetching with Initial Options */}
       <div className="space-y-4 rounded-xl border border-border bg-card p-6 shadow-sm">
         <div className="flex flex-col gap-1.5">
           <h4 className="text-sm font-semibold tracking-tight text-foreground">
-            Async API Stream (Debounced Search)
+            Async API Stream (Debounced Search & Seeded Options)
           </h4>
           <p className="text-xs text-muted-foreground">
-            Simulates dynamic server requests. Type a Rizal municipality name to see debounced fetching shimmers in action.
+            Simulates dynamic server requests with <code className="font-mono text-primary font-semibold">initialOptions</code> pre-seeding the label. Type a municipality to see debounced shimmers.
           </p>
         </div>
         <div className="pt-2">
           <SearchSelect
+            initialOptions={[{ value: "angono", label: "Angono", description: "Rizal, Art Capital of the Philippines" }]}
             onSearch={handleCitySearch}
+            value={asyncCity}
+            onChange={(val) => setAsyncCity(val as string)}
+            size={size}
+            disabled={isDisabled}
             placeholder="Search Rizal municipalities..."
             searchPlaceholder="Type to fetch..."
             emptyMessage="No municipalities match your search query."
