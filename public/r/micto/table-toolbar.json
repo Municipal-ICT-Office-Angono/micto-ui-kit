@@ -3,12 +3,7 @@
   "name": "micto/table-toolbar",
   "title": "Table Toolbar",
   "description": "A beautiful reactive grid toolbar that smoothly morphs filters into bulk action trays.",
-  "registryDependencies": [
-    "badge",
-    "button",
-    "card",
-    "popover"
-  ],
+  "registryDependencies": ["badge", "button", "card", "popover"],
   "files": [
     {
       "path": "registry/new-york/micto/table-toolbar.tsx",
@@ -17,9 +12,6 @@
       "target": "@components/micto/table-toolbar.tsx"
     }
   ],
-  "categories": [
-    "react",
-    "component"
-  ],
+  "categories": ["react", "component"],
   "type": "registry:component"
 }
