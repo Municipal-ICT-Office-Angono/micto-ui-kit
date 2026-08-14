@@ -3,7 +3,11 @@
   "name": "micto/search-select",
   "title": "Search Select",
   "description": "A beautiful searchable combobox supporting single/multi selection.",
-  "registryDependencies": ["badge", "command", "popover"],
+  "registryDependencies": [
+    "badge",
+    "command",
+    "popover"
+  ],
   "files": [
     {
       "path": "registry/new-york/micto/search-select.tsx",
@@ -12,6 +16,9 @@
       "target": "@components/micto/search-select.tsx"
     }
   ],
-  "categories": ["react", "component"],
+  "categories": [
+    "react",
+    "component"
+  ],
   "type": "registry:component"
 }

@@ -423,6 +423,23 @@
         "react",
         "component"
       ]
+    },
+    {
+      "name": "micto/page-header",
+      "type": "registry:component",
+      "title": "Page Header",
+      "description": "A header component for pages",
+      "files": [
+        {
+          "path": "registry/new-york/micto/page-header.tsx",
+          "type": "registry:component",
+          "target": "@components/micto/page-header.tsx"
+        }
+      ],
+      "categories": [
+        "react",
+        "utility"
+      ]
     }
   ]
 }
