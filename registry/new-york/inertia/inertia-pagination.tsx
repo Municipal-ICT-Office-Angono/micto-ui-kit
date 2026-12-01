@@ -2,10 +2,11 @@
 
 /**
  * @title Inertia Pagination
- * @description A high-performance pagination component optimized for Laravel and Inertia.js responses.
+ * @description A pagination component tailored for Laravel and Inertia.js paginator link payloads.
  * @categories react, component, inertia
  */
 import * as React from "react";
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
   Pagination,
   PaginationContent,
@@ -16,22 +17,33 @@ import {
   PaginationPrevious,
 } from "@/components/ui/pagination";
 import { cn } from "@/lib/utils";
-import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 
-type PaginationLinkData = {
+export interface PaginationLinkData {
   active: boolean;
   label: string;
   url: string | null;
-};
+}
 
-type Props = {
+export interface InertiaPaginationProps {
   links: PaginationLinkData[];
   size?: "default" | "sm" | "lg" | "icon" | null | undefined;
   position?: "start" | "center" | "end";
   className?: string;
-  LinkComponent?: React.ComponentType<{ href: string; [key: string]: unknown }>;
+  LinkComponent?: React.ComponentType<{
+    href: string;
+    preserveState?: boolean;
+    preserveScroll?: boolean;
+    children?: React.ReactNode;
+    [key: string]: unknown;
+  }>;
   linkProps?: Record<string, unknown>;
-};
+}
+
+const POSITION_CLASSES = {
+  start: "justify-start",
+  center: "justify-center",
+  end: "justify-end",
+} as const;
 
 const cleanLabel = (label: string) =>
   label.replace(/&laquo;|&raquo;/g, "").trim();
@@ -39,11 +51,9 @@ const cleanLabel = (label: string) =>
 const getRelativeUrl = (urlString: string | null): string => {
   if (!urlString) return "#";
   try {
-    // Parse fully qualified URLs (e.g., http://your-laravel-server.test/users?page=2)
     const parsed = new URL(urlString);
     return parsed.pathname + parsed.search + parsed.hash;
   } catch {
-    // If it fails, it is already a relative URL or simple path hash
     return urlString;
   }
 };
@@ -55,14 +65,10 @@ export function InertiaPagination({
   className,
   LinkComponent,
   linkProps,
-}: Props) {
+}: InertiaPaginationProps) {
   if (!links || links.length <= 1) return null;
 
-  const positionClass = {
-    start: "justify-start",
-    center: "justify-center",
-    end: "justify-end",
-  }[position] || "justify-center";
+  const positionClass = POSITION_CLASSES[position] ?? "justify-center";
 
   return (
     <Pagination className={cn(positionClass, className)}>
@@ -70,7 +76,7 @@ export function InertiaPagination({
         {links.map((link, index) => {
           const isPrev = link.label.includes("Previous");
           const isNext = link.label.includes("Next");
-          const isEllipsis = link.label === "...";
+          const isEllipsis = link.label === "..." || link.label === "&hellip;";
           const isDisabled = !link.url;
           const relativeUrl = getRelativeUrl(link.url);
 
@@ -79,17 +85,12 @@ export function InertiaPagination({
               {isEllipsis ? (
                 <PaginationEllipsis />
               ) : isPrev ? (
-                LinkComponent ? (
+                LinkComponent && !isDisabled ? (
                   <PaginationLink
                     aria-label="Go to previous page"
                     size="default"
-                    className={cn(
-                      "gap-1 px-2.5 sm:pl-2.5",
-                      isDisabled && "pointer-events-none opacity-50"
-                    )}
+                    className="gap-1 px-2.5 sm:pl-2.5"
                     asChild
-                    aria-disabled={isDisabled || undefined}
-                    tabIndex={isDisabled ? -1 : undefined}
                   >
                     <LinkComponent
                       href={relativeUrl}
@@ -97,30 +98,27 @@ export function InertiaPagination({
                       preserveScroll
                       {...linkProps}
                     >
-                      <ChevronLeftIcon className="h-4 w-4" />
+                      <ChevronLeftIcon className="size-4" aria-hidden="true" />
                       <span>Previous</span>
                     </LinkComponent>
                   </PaginationLink>
                 ) : (
                   <PaginationPrevious
                     href={relativeUrl}
-                    className={cn(isDisabled && "pointer-events-none opacity-50")}
+                    className={cn(
+                      isDisabled && "pointer-events-none opacity-50",
+                    )}
                     aria-disabled={isDisabled || undefined}
                     tabIndex={isDisabled ? -1 : undefined}
                   />
                 )
               ) : isNext ? (
-                LinkComponent ? (
+                LinkComponent && !isDisabled ? (
                   <PaginationLink
                     aria-label="Go to next page"
                     size="default"
-                    className={cn(
-                      "gap-1 px-2.5 sm:pr-2.5",
-                      isDisabled && "pointer-events-none opacity-50"
-                    )}
+                    className="gap-1 px-2.5 sm:pr-2.5"
                     asChild
-                    aria-disabled={isDisabled || undefined}
-                    tabIndex={isDisabled ? -1 : undefined}
                   >
                     <LinkComponent
                       href={relativeUrl}
@@ -129,13 +127,15 @@ export function InertiaPagination({
                       {...linkProps}
                     >
                       <span>Next</span>
-                      <ChevronRightIcon className="h-4 w-4" />
+                      <ChevronRightIcon className="size-4" aria-hidden="true" />
                     </LinkComponent>
                   </PaginationLink>
                 ) : (
                   <PaginationNext
                     href={relativeUrl}
-                    className={cn(isDisabled && "pointer-events-none opacity-50")}
+                    className={cn(
+                      isDisabled && "pointer-events-none opacity-50",
+                    )}
                     aria-disabled={isDisabled || undefined}
                     tabIndex={isDisabled ? -1 : undefined}
                   />
@@ -144,16 +144,17 @@ export function InertiaPagination({
                 <PaginationLink
                   isActive={link.active}
                   size={size}
-                  asChild={!!LinkComponent}
+                  asChild={Boolean(LinkComponent && !isDisabled)}
                   href={relativeUrl}
                   className={cn(
+                    "tabular-nums",
                     link.active && "pointer-events-none font-semibold",
-                    isDisabled && "pointer-events-none opacity-50"
+                    isDisabled && "pointer-events-none opacity-50",
                   )}
                   aria-disabled={isDisabled || undefined}
                   tabIndex={isDisabled ? -1 : undefined}
                 >
-                  {LinkComponent ? (
+                  {LinkComponent && !isDisabled ? (
                     <LinkComponent
                       href={relativeUrl}
                       preserveState
@@ -174,5 +175,3 @@ export function InertiaPagination({
     </Pagination>
   );
 }
-
-

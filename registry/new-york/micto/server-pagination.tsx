@@ -2,7 +2,7 @@
 
 /**
  * @title Server Pagination
- * @description A universal pagination component tailored for standard React and Next.js.
+ * @description A framework-agnostic pagination component supporting state callbacks, standard links, and custom router links.
  * @categories react, component
  */
 import {
@@ -28,14 +28,12 @@ export interface ServerPaginationProps {
   /** Custom CSS classes for the container */
   className?: string;
 
-  // --- MODE A: Interactive State-Based (TanStack Query, State Updates) ---
-  /** Callback triggered when a page is selected. Prevents default link action. */
+  /** Callback triggered when a page is selected. Prevents default link action when provided. */
   onPageChange?: (page: number) => void;
 
-  // --- MODE B: Route/URL-Based (SEO Nav, Next.js or TanStack Router) ---
   /** Helper function that maps a page number to a relative URL string */
   createPageHref?: (page: number) => string;
-  /** Custom routing link component (Next.js Link, TanStack Router Link, etc.) */
+  /** Custom routing link component (Inertia Link, React Router Link, Next.js Link, etc.) */
   LinkComponent?: React.ComponentType<{
     href: string;
     onClick?: React.MouseEventHandler<HTMLAnchorElement>;
@@ -44,22 +42,32 @@ export interface ServerPaginationProps {
   }>;
 }
 
+const POSITION_CLASSES = {
+  start: "justify-start",
+  center: "justify-center",
+  end: "justify-end",
+} as const;
+
+const SIZE_CLASSES = {
+  icon: "size-8 text-xs",
+  sm: "h-7 min-w-7 px-2 text-xs",
+  default: "h-9 min-w-9 px-2.5 text-sm",
+  lg: "h-10 min-w-10 px-3 text-sm",
+} as const;
+
 export function ServerPagination({
   currentPage,
   totalPages,
   position = "center",
+  size = "icon",
   className,
   onPageChange,
   createPageHref,
   LinkComponent,
 }: ServerPaginationProps) {
-  const positionClass = {
-    start: "justify-start",
-    center: "justify-center",
-    end: "justify-end",
-  }[position];
+  const positionClass = POSITION_CLASSES[position];
+  const sizeClass = SIZE_CLASSES[size];
 
-  // Generate pagination range with ellipsis
   const paginationRange = React.useMemo(() => {
     const siblingCount = 1;
     const totalPageNumbers = siblingCount * 2 + 5;
@@ -77,8 +85,7 @@ export function ServerPagination({
     if (!shouldShowLeftDots && shouldShowRightDots) {
       const leftItemCount = 3 + 2 * siblingCount;
       const leftRange = Array.from({ length: leftItemCount }, (_, i) => i + 1);
-
-      return [...leftRange, "dots", totalPages];
+      return [...leftRange, "dots", totalPages] as const;
     }
 
     if (shouldShowLeftDots && !shouldShowRightDots) {
@@ -87,8 +94,7 @@ export function ServerPagination({
         { length: rightItemCount },
         (_, i) => totalPages - rightItemCount + i + 1,
       );
-
-      return [1, "dots", ...rightRange];
+      return [1, "dots", ...rightRange] as const;
     }
 
     if (shouldShowLeftDots && shouldShowRightDots) {
@@ -96,8 +102,7 @@ export function ServerPagination({
         { length: rightSiblingIndex - leftSiblingIndex + 1 },
         (_, i) => leftSiblingIndex + i,
       );
-
-      return [1, "dots", ...middleRange, "dots", totalPages];
+      return [1, "dots", ...middleRange, "dots", totalPages] as const;
     }
 
     return Array.from({ length: totalPages }, (_, i) => i + 1);
@@ -111,14 +116,13 @@ export function ServerPagination({
     if (page < 1 || page > totalPages || page === currentPage) {
       return;
     }
-
     onPageChange?.(page);
   };
 
-  const getHref = (page: number) =>
-    createPageHref ? createPageHref(page) : "#";
+  const useLinks = Boolean(LinkComponent || createPageHref);
+  const LinkTag = LinkComponent ?? "a";
+  const getHref = (page: number) => (createPageHref ? createPageHref(page) : "#");
 
-  // Plain render helpers — not React components, so no static-components lint issue
   const renderNavButton = ({
     page,
     disabled,
@@ -130,40 +134,45 @@ export function ServerPagination({
     label: string;
     icon: React.ElementType;
   }) => {
-    if (LinkComponent && !disabled) {
+    if (useLinks && !disabled) {
       return (
-        <a
+        <LinkTag
           href={getHref(page)}
           aria-label={label}
-          onClick={(e) => {
-            e.preventDefault();
-            navigate(page);
-          }}
+          onClick={
+            onPageChange
+              ? (e: React.MouseEvent<HTMLAnchorElement>) => {
+                  e.preventDefault();
+                  navigate(page);
+                }
+              : undefined
+          }
           className={cn(
-            "inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors",
+            "inline-flex items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors",
             "hover:border-border hover:bg-muted hover:text-foreground",
-            disabled && "pointer-events-none opacity-35",
+            sizeClass,
           )}
         >
-          <Icon className="h-3.5 w-3.5" />
-        </a>
+          <Icon className="size-3.5" aria-hidden="true" />
+        </LinkTag>
       );
     }
 
     return (
       <Button
+        type="button"
         variant="ghost"
         size="icon"
         className={cn(
-          "h-8 w-8 text-muted-foreground",
-          "hover:border hover:border-border hover:bg-muted hover:text-foreground",
+          "text-muted-foreground hover:border hover:border-border hover:bg-muted hover:text-foreground",
+          sizeClass,
           disabled && "pointer-events-none opacity-35",
         )}
         aria-label={label}
         disabled={disabled}
         onClick={() => navigate(page)}
       >
-        <Icon className="h-3.5 w-3.5" />
+        <Icon className="size-3.5" aria-hidden="true" />
       </Button>
     );
   };
@@ -172,25 +181,30 @@ export function ServerPagination({
     const isActive = page === currentPage;
 
     const baseClass = cn(
-      "inline-flex h-8 w-8 items-center justify-center rounded-md text-xs font-medium tabular-nums transition-colors",
+      "inline-flex items-center justify-center rounded-md font-medium tabular-nums transition-colors",
+      sizeClass,
       isActive
         ? "border border-border bg-muted text-foreground"
         : "text-muted-foreground hover:border hover:border-border hover:bg-muted hover:text-foreground",
     );
 
-    if (LinkComponent && !isActive) {
+    if (useLinks && !isActive) {
       return (
-        <a
+        <LinkTag
           href={getHref(page)}
-          aria-current={isActive ? "page" : undefined}
-          onClick={(e) => {
-            e.preventDefault();
-            navigate(page);
-          }}
+          aria-label={`Page ${page}`}
+          onClick={
+            onPageChange
+              ? (e: React.MouseEvent<HTMLAnchorElement>) => {
+                  e.preventDefault();
+                  navigate(page);
+                }
+              : undefined
+          }
           className={baseClass}
         >
           {page}
-        </a>
+        </LinkTag>
       );
     }
 
@@ -209,11 +223,9 @@ export function ServerPagination({
 
   return (
     <nav
-      role="navigation"
       aria-label="Pagination"
       className={cn("flex items-center gap-1", positionClass, className)}
     >
-      {/* First Page */}
       {renderNavButton({
         page: 1,
         disabled: currentPage === 1,
@@ -221,7 +233,6 @@ export function ServerPagination({
         icon: ChevronFirst,
       })}
 
-      {/* Previous Page */}
       {renderNavButton({
         page: currentPage - 1,
         disabled: currentPage === 1,
@@ -229,24 +240,22 @@ export function ServerPagination({
         icon: ChevronLeft,
       })}
 
-      {/* Separator */}
-      <div className="mx-0.5 h-4 w-px bg-border" />
+      <div aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
 
-      {/* Page range */}
       {paginationRange.map((item, index) => {
         if (item === "dots") {
           return (
             <span
               key={`dots-${index}`}
-              className="flex h-8 w-8 items-center justify-center text-muted-foreground/50"
-              aria-hidden
+              className="flex size-8 items-center justify-center text-muted-foreground/50"
+              aria-hidden="true"
             >
-              <MoreHorizontal className="h-3.5 w-3.5" />
+              <MoreHorizontal className="size-3.5" />
             </span>
           );
         }
 
-        const pageNum = item as number;
+        const pageNum = item;
 
         return (
           <React.Fragment key={`page-${pageNum}`}>
@@ -255,10 +264,8 @@ export function ServerPagination({
         );
       })}
 
-      {/* Separator */}
-      <div className="mx-0.5 h-4 w-px bg-border" />
+      <div aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
 
-      {/* Next Page */}
       {renderNavButton({
         page: currentPage + 1,
         disabled: currentPage === totalPages,
@@ -266,7 +273,6 @@ export function ServerPagination({
         icon: ChevronRight,
       })}
 
-      {/* Last Page */}
       {renderNavButton({
         page: totalPages,
         disabled: currentPage === totalPages,

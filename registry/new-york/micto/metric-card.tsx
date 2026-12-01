@@ -1,10 +1,10 @@
+"use client";
+
 /**
  * @title Metric Card
  * @description A KPI card that displays a primary value, a trend indicator, and an optional sparkline chart.
  * @categories react, component, micto
  */
-"use client";
-
 import * as React from "react";
 import { Area, AreaChart } from "recharts";
 import { TrendingUp, TrendingDown } from "lucide-react";
@@ -12,7 +12,7 @@ import { TrendingUp, TrendingDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  ChartConfig,
+  type ChartConfig,
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
@@ -47,48 +47,54 @@ export const MetricCard = React.forwardRef<HTMLDivElement, MetricCardProps>(
     },
     ref,
   ) => {
-    // Determine trend colors
+    const gradientId = React.useId().replace(/:/g, "");
+    const fillId = `metric-fill-${gradientId}`;
+
     let trendColor = "text-muted-foreground";
-    let TrendIcon = null;
+    let TrendIcon: React.ElementType | null = null;
 
     if (trend !== undefined && trend !== 0) {
       const isPositive = trend > 0;
       const isGood = invertTrendColors ? !isPositive : isPositive;
 
       trendColor = isGood
-        ? "text-emerald-500 dark:text-emerald-400"
-        : "text-red-500 dark:text-red-400";
+        ? "text-emerald-700 dark:text-emerald-400"
+        : "text-destructive";
       TrendIcon = isPositive ? TrendingUp : TrendingDown;
     }
+
+    const hasChart = Boolean(chartData && chartData.length > 0 && chartConfig);
 
     return (
       <Card
         ref={ref}
-        className={cn("overflow-hidden flex flex-col", className)}
+        className={cn("flex flex-col overflow-hidden", className)}
         {...props}
       >
-        <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
+        <CardHeader className="flex flex-row items-center justify-between pb-2">
           <CardTitle className="text-sm font-medium">{title}</CardTitle>
-          {Icon && <Icon className="h-4 w-4 text-muted-foreground" />}
+          {Icon && (
+            <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+          )}
         </CardHeader>
         <CardContent
           className={cn(
-            "flex flex-col flex-1 justify-between gap-4",
-            chartData ? "pb-0" : "",
+            "flex flex-1 flex-col justify-between gap-4",
+            hasChart && "pb-0",
           )}
         >
           <div>
-            <div className="text-2xl font-bold">{value}</div>
+            <div className="text-2xl font-bold tabular-nums">{value}</div>
             {(trend !== undefined || trendLabel) && (
-              <div className="flex items-center gap-1.5 mt-1 text-xs text-muted-foreground">
+              <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
                 {trend !== undefined && TrendIcon && (
                   <span
                     className={cn(
-                      "flex items-center gap-1 font-medium",
+                      "flex items-center gap-1 font-medium tabular-nums",
                       trendColor,
                     )}
                   >
-                    <TrendIcon className="h-3.5 w-3.5" />
+                    <TrendIcon className="size-3.5" aria-hidden="true" />
                     {trend > 0 ? "+" : ""}
                     {trend}%
                   </span>
@@ -98,22 +104,15 @@ export const MetricCard = React.forwardRef<HTMLDivElement, MetricCardProps>(
             )}
           </div>
 
-          {/* Optional Sparkline Chart */}
-          {chartData && chartData.length > 0 && chartConfig && (
-            <div className="h-[60px] w-[calc(100%+3rem)] mt-4 -ml-6 border-t">
-              <ChartContainer config={chartConfig} className="h-full w-full">
+          {hasChart && chartData && chartConfig && (
+            <div className="mt-4 -ml-6 h-[60px] w-[calc(100%+3rem)] border-t">
+              <ChartContainer config={chartConfig} className="size-full">
                 <AreaChart
                   data={chartData}
                   margin={{ top: 5, left: 0, right: 0, bottom: 0 }}
                 >
                   <defs>
-                    <linearGradient
-                      id={`fill${title.replace(/\s+/g, "")}`}
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
+                    <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
                       <stop
                         offset="5%"
                         stopColor={`var(--color-${chartDataKey})`}
@@ -134,7 +133,7 @@ export const MetricCard = React.forwardRef<HTMLDivElement, MetricCardProps>(
                     dataKey={chartDataKey}
                     type="monotone"
                     stroke={`var(--color-${chartDataKey})`}
-                    fill={`url(#fill${title.replace(/\s+/g, "")})`}
+                    fill={`url(#${fillId})`}
                     strokeWidth={2}
                     dot={false}
                     activeDot={{ r: 4 }}

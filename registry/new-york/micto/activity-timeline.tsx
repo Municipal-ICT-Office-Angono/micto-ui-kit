@@ -54,8 +54,10 @@ export const ActivityTimeline = React.forwardRef<
   HTMLDivElement,
   ActivityTimelineProps
 >(({ className, orientation = "vertical", children, ...props }, ref) => {
+  const contextValue = React.useMemo(() => ({ orientation }), [orientation]);
+
   return (
-    <ActivityTimelineContext.Provider value={{ orientation }}>
+    <ActivityTimelineContext.Provider value={contextValue}>
       <div
         ref={ref}
         className={cn(
@@ -90,9 +92,13 @@ export const ActivityTimelineItem = React.forwardRef<
     ref,
   ) => {
     const { orientation } = React.useContext(ActivityTimelineContext);
+    const itemContextValue = React.useMemo(
+      () => ({ status, isLast }),
+      [status, isLast],
+    );
 
     return (
-      <TimelineItemContext.Provider value={{ status, isLast }}>
+      <TimelineItemContext.Provider value={itemContextValue}>
         <div
           ref={ref}
           className={cn(
@@ -153,6 +159,7 @@ export const ActivityTimelineConnector = React.forwardRef<
   return (
     <div
       ref={ref}
+      aria-hidden="true"
       className={cn(
         "pointer-events-none absolute transition-colors duration-300",
         orientation === "vertical"
@@ -160,10 +167,10 @@ export const ActivityTimelineConnector = React.forwardRef<
           : "top-8 right-auto bottom-0 left-1/2 my-1.5 w-[2px] -translate-x-1/2 sm:top-1/2 sm:right-[calc(-50%+16px)] sm:bottom-auto sm:left-[calc(50%+16px)] sm:mx-1.5 sm:my-0 sm:h-[2px] sm:w-auto sm:translate-x-0 sm:-translate-y-1/2",
         status === "completed" ? "bg-primary" : "bg-border",
         status === "in-progress"
-          ? "animate-pulse bg-primary/50 bg-size-[200%_200%]"
+          ? "animate-pulse bg-primary/50 bg-size-[200%_200%] motion-reduce:animate-none"
           : "",
         status === "pending" || status === "muted"
-          ? "border-l-2 border-dashed border-border/60 bg-transparent"
+          ? "border-l-2 border-dashed border-border/60 bg-transparent sm:border-t-2 sm:border-l-0"
           : "",
         className,
       )}
@@ -204,11 +211,11 @@ export const ActivityTimelineDot = React.forwardRef<
     <div
       ref={ref}
       className={cn(
-        "relative z-10 flex size-8 items-center justify-center rounded-full border-2 bg-background shadow-sm transition-all duration-300",
+        "relative z-10 flex size-8 items-center justify-center rounded-full border-2 bg-background shadow-sm transition-[color,background-color,border-color,box-shadow] duration-300",
         status === "completed" &&
           "border-primary bg-primary text-primary-foreground",
         status === "in-progress" &&
-          "glow animate-pulse border-primary bg-background text-primary ring-4 ring-primary/20",
+          "animate-pulse border-primary bg-background text-primary ring-4 ring-primary/20 motion-reduce:animate-none",
         status === "error" &&
           "border-destructive bg-destructive text-destructive-foreground",
         status === "pending" &&
@@ -221,16 +228,23 @@ export const ActivityTimelineDot = React.forwardRef<
       {children ?? (
         <>
           {status === "completed" && (
-            <Check className="size-4.5 stroke-[2.5]" />
+            <Check className="size-4.5 stroke-[2.5]" aria-hidden="true" />
           )}
-          {status === "in-progress" && <Clock className="size-4 stroke-2" />}
+          {status === "in-progress" && (
+            <Clock className="size-4 stroke-2" aria-hidden="true" />
+          )}
           {status === "error" && (
-            <AlertCircle className="size-4.5 stroke-[2.5]" />
+            <AlertCircle className="size-4.5 stroke-[2.5]" aria-hidden="true" />
           )}
           {status === "pending" && (
-            <Circle className="size-3.5 fill-muted-foreground/30" />
+            <Circle
+              className="size-3.5 fill-muted-foreground/30"
+              aria-hidden="true"
+            />
           )}
-          {status === "muted" && <Circle className="size-2 fill-border" />}
+          {status === "muted" && (
+            <Circle className="size-2 fill-border" aria-hidden="true" />
+          )}
         </>
       )}
     </div>
@@ -252,9 +266,9 @@ export const ActivityTimelineContent = React.forwardRef<
       ref={ref}
       className={cn(
         orientation === "vertical"
-          ? cn("flex-1 space-y-2", !isLast && "pb-8")
+          ? cn("flex min-w-0 flex-1 flex-col gap-2", !isLast && "pb-8")
           : cn(
-              "flex w-full flex-col items-start space-y-2 px-0 text-left sm:items-center sm:px-2 sm:text-center",
+              "flex w-full min-w-0 flex-col items-start gap-2 px-0 text-left sm:items-center sm:px-2 sm:text-center",
               !isLast && "pb-8 sm:pb-0",
             ),
         className,
@@ -298,55 +312,53 @@ export const ActivityTimelineList = React.forwardRef<
   ActivityTimelineListProps
 >(({ items, orientation = "vertical", className, ...props }, ref) => {
   return (
-    <ActivityTimeline
-      orientation={orientation}
-      className={className}
-      ref={ref}
-      {...props}
-    >
-      {items.map((item, index) => (
-        <ActivityTimelineItem
-          key={String(item.id)}
-          status={item.status}
-          isLast={index === items.length - 1}
-        >
-          <ActivityTimelineTrack>
-            <ActivityTimelineConnector />
-            <ActivityTimelineDot customDot={item.customDot} />
-          </ActivityTimelineTrack>
+    <TooltipProvider>
+      <ActivityTimeline
+        orientation={orientation}
+        className={className}
+        ref={ref}
+        {...props}
+      >
+        {items.map((item, index) => (
+          <ActivityTimelineItem
+            key={String(item.id)}
+            status={item.status}
+            isLast={index === items.length - 1}
+          >
+            <ActivityTimelineTrack>
+              <ActivityTimelineConnector />
+              <ActivityTimelineDot customDot={item.customDot} />
+            </ActivityTimelineTrack>
 
-          <ActivityTimelineContent>
-            {/* Header: Title + Timestamp */}
-            <div
-              className={cn(
-                "flex w-full flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-4",
-                orientation === "horizontal" &&
-                  "w-full sm:flex-col sm:items-center sm:justify-center",
-              )}
-            >
+            <ActivityTimelineContent>
               <div
                 className={cn(
-                  "space-y-0.5",
+                  "flex w-full min-w-0 flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-4",
                   orientation === "horizontal" &&
-                    "sm:items-center sm:text-center",
+                    "w-full sm:flex-col sm:items-center sm:justify-center",
                 )}
               >
-                <p className="text-sm leading-snug font-semibold text-foreground">
-                  {item.title}
-                </p>
-                {item.timestamp && (
-                  <span className="block font-mono text-[11px] text-muted-foreground">
-                    {item.timestamp}
-                  </span>
-                )}
-              </div>
+                <div
+                  className={cn(
+                    "flex min-w-0 flex-col gap-0.5",
+                    orientation === "horizontal" &&
+                      "sm:items-center sm:text-center",
+                  )}
+                >
+                  <p className="text-sm leading-snug font-semibold text-foreground">
+                    {item.title}
+                  </p>
+                  {item.timestamp && (
+                    <span className="block font-mono text-[11px] tabular-nums text-muted-foreground">
+                      {item.timestamp}
+                    </span>
+                  )}
+                </div>
 
-              {/* Actor Avatar in Vertical Mode */}
-              {item.actor && orientation === "vertical" && (
-                <TooltipProvider>
+                {item.actor && orientation === "vertical" && (
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <div className="flex shrink-0 cursor-pointer items-center gap-2 rounded-full border border-border/40 bg-muted/40 p-1 pr-2.5 transition-colors hover:bg-muted/70">
+                      <div className="flex shrink-0 items-center gap-2 rounded-full border border-border/40 bg-muted/40 p-1 pr-2.5 transition-colors hover:bg-muted/70">
                         <Avatar size="sm">
                           <AvatarImage
                             src={item.actor.avatar}
@@ -368,87 +380,104 @@ export const ActivityTimelineList = React.forwardRef<
                         </div>
                       </div>
                     </TooltipTrigger>
-                    <TooltipContent side="top">
-                      <p className="font-medium">{item.actor.name}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {item.actor.role}
-                      </p>
-                    </TooltipContent>
+                    {(item.actor.name || item.actor.role) && (
+                      <TooltipContent side="top">
+                        {item.actor.name && (
+                          <p className="font-medium">{item.actor.name}</p>
+                        )}
+                        {item.actor.role && (
+                          <p className="text-xs text-muted-foreground">
+                            {item.actor.role}
+                          </p>
+                        )}
+                      </TooltipContent>
+                    )}
                   </Tooltip>
-                </TooltipProvider>
+                )}
+              </div>
+
+              {item.description && (
+                <p className="max-w-prose text-xs leading-relaxed text-muted-foreground/90">
+                  {item.description}
+                </p>
               )}
-            </div>
 
-            {/* Description */}
-            {item.description && (
-              <p className="max-w-prose text-xs leading-relaxed text-muted-foreground/90">
-                {item.description}
-              </p>
-            )}
+              {item.actor && orientation === "horizontal" && (
+                <div className="mt-2 flex items-center gap-1.5 rounded-full border border-border/30 bg-muted/30 px-2 py-1">
+                  <Avatar size="sm" className="size-4.5">
+                    <AvatarImage
+                      src={item.actor.avatar}
+                      alt={item.actor.name ?? "Actor"}
+                    />
+                    <AvatarFallback className="text-[9px]">
+                      {item.actor.name?.[0] ?? "U"}
+                    </AvatarFallback>
+                  </Avatar>
+                  <span className="max-w-[120px] truncate text-[11px] font-medium text-muted-foreground">
+                    {item.actor.name}
+                  </span>
+                </div>
+              )}
 
-            {/* Actor in Horizontal Mode */}
-            {item.actor && orientation === "horizontal" && (
-              <div className="mt-2 flex items-center gap-1.5 rounded-full border border-border/30 bg-muted/30 px-2 py-1">
-                <Avatar size="sm" className="size-4.5">
-                  <AvatarImage src={item.actor.avatar} />
-                  <AvatarFallback className="text-[9px]">
-                    {item.actor.name?.[0] ?? "U"}
-                  </AvatarFallback>
-                </Avatar>
-                <span className="max-w-[120px] truncate text-[11px] font-medium text-muted-foreground">
-                  {item.actor.name}
-                </span>
-              </div>
-            )}
+              {item.metadata && item.metadata.length > 0 && (
+                <div
+                  className={cn(
+                    "flex flex-wrap gap-1.5 pt-1",
+                    orientation === "horizontal" && "sm:justify-center",
+                  )}
+                >
+                  {item.metadata.map((badge, bIdx) => (
+                    <React.Fragment key={bIdx}>{badge}</React.Fragment>
+                  ))}
+                </div>
+              )}
 
-            {/* Metadata Badges */}
-            {item.metadata && item.metadata.length > 0 && (
-              <div
-                className={cn(
-                  "flex flex-wrap gap-1.5 pt-1",
-                  orientation === "horizontal" && "sm:justify-center",
-                )}
-              >
-                {item.metadata.map((badge, bIdx) => (
-                  <React.Fragment key={bIdx}>{badge}</React.Fragment>
-                ))}
-              </div>
-            )}
-
-            {/* Attachment Links */}
-            {item.attachments && item.attachments.length > 0 && (
-              <div
-                className={cn(
-                  "flex flex-wrap gap-2 pt-1",
-                  orientation === "horizontal" && "sm:justify-center",
-                )}
-              >
-                {item.attachments.map((att, aIdx) => (
-                  <a
-                    key={aIdx}
-                    href={att.url ?? "#"}
-                    onClick={
-                      att.onClick
-                        ? (e) => {
-                            e.preventDefault();
-                            att.onClick?.();
-                          }
-                        : undefined
-                    }
-                    className="inline-flex items-center gap-1 rounded-md border border-primary/20 bg-primary/5 px-2 py-1 text-xs text-primary transition-colors hover:bg-primary/10"
-                  >
-                    <Paperclip className="size-3" />
-                    <span className="font-mono text-[11px] font-medium underline underline-offset-2">
-                      {att.label}
-                    </span>
-                  </a>
-                ))}
-              </div>
-            )}
-          </ActivityTimelineContent>
-        </ActivityTimelineItem>
-      ))}
-    </ActivityTimeline>
+              {item.attachments && item.attachments.length > 0 && (
+                <div
+                  className={cn(
+                    "flex flex-wrap gap-2 pt-1",
+                    orientation === "horizontal" && "sm:justify-center",
+                  )}
+                >
+                  {item.attachments.map((att, aIdx) =>
+                    att.url || att.onClick ? (
+                      <a
+                        key={`${att.label}-${aIdx}`}
+                        href={att.url ?? "#"}
+                        onClick={
+                          att.onClick
+                            ? (e) => {
+                                e.preventDefault();
+                                att.onClick?.();
+                              }
+                            : undefined
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-primary/20 bg-primary/5 px-2 py-1 text-xs text-primary transition-colors hover:bg-primary/10"
+                      >
+                        <Paperclip className="size-3" aria-hidden="true" />
+                        <span className="font-mono text-[11px] font-medium underline underline-offset-2">
+                          {att.label}
+                        </span>
+                      </a>
+                    ) : (
+                      <span
+                        key={`${att.label}-${aIdx}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-1 text-xs text-muted-foreground"
+                      >
+                        <Paperclip className="size-3" aria-hidden="true" />
+                        <span className="font-mono text-[11px] font-medium">
+                          {att.label}
+                        </span>
+                      </span>
+                    ),
+                  )}
+                </div>
+              )}
+            </ActivityTimelineContent>
+          </ActivityTimelineItem>
+        ))}
+      </ActivityTimeline>
+    </TooltipProvider>
   );
 });
 ActivityTimelineList.displayName = "ActivityTimelineList";

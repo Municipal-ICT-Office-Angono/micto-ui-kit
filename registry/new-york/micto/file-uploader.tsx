@@ -2,7 +2,7 @@
 
 /**
  * @title File Uploader
- * @description A beautiful drag-and-drop file uploader supporting local accumulation and async uploads.
+ * @description A drag-and-drop file uploader supporting local file queues and async remote uploads.
  * @categories react, component
  */
 import {
@@ -20,8 +20,6 @@ import * as React from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-
-// --- Types ---
 
 export interface FileStatus {
   file: File;
@@ -65,15 +63,11 @@ export interface FileUploaderProps {
   fallbackInitials?: string;
 }
 
-// Helper to generate a unique key for each raw File
 const getFileKey = (file: File) =>
   `${file.name}-${file.size}-${file.lastModified}`;
 
-// Helper to format bytes to human readable sizes
 const formatBytes = (bytes: number, decimals = 2) => {
-  if (bytes === 0) {
-    return "0 Bytes";
-  }
+  if (bytes === 0) return "0 Bytes";
 
   const k = 1024;
   const dm = decimals < 0 ? 0 : decimals;
@@ -83,7 +77,6 @@ const formatBytes = (bytes: number, decimals = 2) => {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + " " + sizes[i];
 };
 
-// Helper to validate MIME Types
 const validateFileType = (file: File, acceptList?: string[]) => {
   if (!acceptList || acceptList.length === 0) {
     return true;
@@ -92,7 +85,6 @@ const validateFileType = (file: File, acceptList?: string[]) => {
   return acceptList.some((pattern) => {
     if (pattern.endsWith("/*")) {
       const typeGroup = pattern.split("/")[0];
-
       return file.type.startsWith(`${typeGroup}/`);
     }
 
@@ -104,17 +96,72 @@ const validateFileType = (file: File, acceptList?: string[]) => {
   });
 };
 
+function renderFileIcon(file: File) {
+  const type = file.type;
+
+  if (
+    type.includes("sheet") ||
+    type.includes("excel") ||
+    type.includes("csv")
+  ) {
+    return (
+      <FileSpreadsheet
+        className="size-5 shrink-0 text-emerald-600 dark:text-emerald-400"
+        aria-hidden="true"
+      />
+    );
+  }
+
+  if (
+    type.includes("zip") ||
+    type.includes("tar") ||
+    type.includes("rar") ||
+    type.includes("compressed")
+  ) {
+    return (
+      <FileArchive
+        className="size-5 shrink-0 text-amber-600 dark:text-amber-400"
+        aria-hidden="true"
+      />
+    );
+  }
+
+  if (
+    type.includes("pdf") ||
+    type.includes("word") ||
+    type.includes("text")
+  ) {
+    return (
+      <FileText
+        className="size-5 shrink-0 text-blue-600 dark:text-blue-400"
+        aria-hidden="true"
+      />
+    );
+  }
+
+  return (
+    <File
+      className="size-5 shrink-0 text-muted-foreground"
+      aria-hidden="true"
+    />
+  );
+}
+
+const EMPTY_FILES: File[] = [];
+const EMPTY_URLS: string[] = [];
+const EMPTY_ACCEPT: string[] = [];
+
 export function FileUploader({
-  value = [],
+  value = EMPTY_FILES,
   onChange,
   onUpload,
   onUploadComplete,
-  initialUrls = [],
+  initialUrls = EMPTY_URLS,
   onRemoveInitial,
   multiple = false,
   maxFiles = 10,
-  maxSize = 5, // Default 5MB
-  accept = [],
+  maxSize = 5,
+  accept = EMPTY_ACCEPT,
   placeholder = "Drag & drop files here, or click to browse",
   className,
   disabled = false,
@@ -125,33 +172,56 @@ export function FileUploader({
   const [localQueue, setLocalQueue] = React.useState<
     Record<string, FileStatus>
   >({});
-  const [localInitialUrls, setLocalInitialUrls] = React.useState<string[]>(
-    initialUrls || [],
-  );
   const [errors, setErrors] = React.useState<string[]>([]);
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
-
-  // Keep track of blob URLs to revoke on unmount and prevent memory leaks
   const [previewUrls, setPreviewUrls] = React.useState<Record<string, string>>(
     {},
   );
 
-  // Synchronize initialUrls prop to local state during render to avoid cascading renders in useEffect
-  const serializedInitialUrls = initialUrls?.join(",") || "";
-  const [prevSerializedInitialUrls, setPrevSerializedInitialUrls] =
-    React.useState<string>(serializedInitialUrls);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const previewUrlsRef = React.useRef<Record<string, string>>({});
+  const mountedRef = React.useRef(true);
 
-  if (serializedInitialUrls !== prevSerializedInitialUrls) {
-    setPrevSerializedInitialUrls(serializedInitialUrls);
-    setLocalInitialUrls(initialUrls || []);
-  }
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      Object.values(previewUrlsRef.current).forEach((url) =>
+        URL.revokeObjectURL(url),
+      );
+      previewUrlsRef.current = {};
+    };
+  }, []);
+
+  const serializedInitialUrls = initialUrls.join(",");
+  const [removedState, setRemovedState] = React.useState<{
+    key: string;
+    urls: string[];
+  }>({ key: serializedInitialUrls, urls: [] });
+
+  const markInitialRemoved = React.useCallback(
+    (url: string) => {
+      setRemovedState((prev) => {
+        const current = prev.key === serializedInitialUrls ? prev.urls : [];
+        if (current.includes(url)) return prev;
+        return { key: serializedInitialUrls, urls: [...current, url] };
+      });
+    },
+    [serializedInitialUrls],
+  );
+
+  const localInitialUrls = React.useMemo(() => {
+    const removedSet =
+      removedState.key === serializedInitialUrls
+        ? new Set(removedState.urls)
+        : new Set<string>();
+    return initialUrls.filter((url) => !removedSet.has(url));
+  }, [initialUrls, removedState, serializedInitialUrls]);
 
   const activeQueue = React.useMemo(() => {
     if (!onUpload) {
-      return (value || []).map((file) => {
+      return value.map((file) => {
         const key = getFileKey(file);
         const item: FileStatus = { file, progress: 0, status: "idle" };
-
         return [key, item] as [string, FileStatus];
       });
     }
@@ -159,68 +229,40 @@ export function FileUploader({
     return Object.entries(localQueue);
   }, [localQueue, value, onUpload]);
 
-  // Synchronize preview URLs during render to avoid accessing refs or triggering cascading renders in useEffect
-  const activeKeys = React.useMemo(
-    () => new Set(activeQueue.map(([key]) => key)),
-    [activeQueue],
-  );
-  const [prevActiveQueueKeys, setPrevActiveQueueKeys] =
-    React.useState<string>("");
-  const currentActiveQueueKeys = Array.from(activeKeys).join(",");
-
-  if (currentActiveQueueKeys !== prevActiveQueueKeys) {
-    setPrevActiveQueueKeys(currentActiveQueueKeys);
-
-    // 1. Identify URLs to revoke
-    const nextPreviews = { ...previewUrls };
+  React.useEffect(() => {
+    const activeKeys = new Set(activeQueue.map(([key]) => key));
+    const current = previewUrlsRef.current;
+    const next: Record<string, string> = { ...current };
     let changed = false;
 
-    Object.keys(previewUrls).forEach((key) => {
+    for (const key of Object.keys(current)) {
       if (!activeKeys.has(key)) {
-        const url = previewUrls[key];
-
-        if (url) {
-          URL.revokeObjectURL(url);
-        }
-
-        delete nextPreviews[key];
+        const url = current[key];
+        if (url) URL.revokeObjectURL(url);
+        delete next[key];
         changed = true;
       }
-    });
+    }
 
-    // 2. Identify new URLs to create
-    activeQueue.forEach(([key, item]) => {
-      if (item.file.type.startsWith("image/") && !nextPreviews[key]) {
-        nextPreviews[key] = URL.createObjectURL(item.file);
+    for (const [key, item] of activeQueue) {
+      if (item.file.type.startsWith("image/") && !next[key]) {
+        next[key] = URL.createObjectURL(item.file);
         changed = true;
       }
-    });
+    }
 
     if (changed) {
-      setPreviewUrls(nextPreviews);
+      previewUrlsRef.current = next;
+      setPreviewUrls(next);
     }
-  }
+  }, [activeQueue]);
 
-  React.useEffect(() => {
-    return () => {
-      // Clean up all object URLs when component unmounts
-      setPreviewUrls((prev) => {
-        Object.values(prev).forEach((url) => URL.revokeObjectURL(url));
-
-        return {};
-      });
-    };
-  }, []);
-
-  // Determine actual constraints depending on uploader variant
   const isAvatar = variant === "avatar";
   const actualMultiple = isAvatar ? false : multiple;
   const actualMaxFiles = isAvatar ? 1 : maxFiles;
 
   const handleFiles = async (fileList: FileList) => {
-    if (disabled) {
-      return;
-    }
+    if (disabled) return;
 
     setErrors([]);
 
@@ -228,7 +270,6 @@ export function FileUploader({
     const validIncoming: File[] = [];
     const newErrors: string[] = [];
 
-    // Calculate current queue capacity including remaining server-side files
     const currentCount =
       (onUpload ? Object.keys(localQueue).length : value.length) +
       localInitialUrls.length;
@@ -238,7 +279,6 @@ export function FileUploader({
         "Multi-selection is disabled. Only a single file is allowed.",
       );
       setErrors(newErrors);
-
       return;
     }
 
@@ -250,26 +290,21 @@ export function FileUploader({
         `Maximum file limit exceeded. You can only upload up to ${actualMaxFiles} files.`,
       );
       setErrors(newErrors);
-
       return;
     }
 
     incomingFiles.forEach((file) => {
-      // Validate Type
       if (!validateFileType(file, accept)) {
         newErrors.push(
           `"${file.name}" has an unsupported file extension or type.`,
         );
-
         return;
       }
 
-      // Validate Size
       if (file.size / 1024 / 1024 > maxSize) {
         newErrors.push(
           `"${file.name}" exceeds the maximum ${maxSize}MB size limit.`,
         );
-
         return;
       }
 
@@ -280,11 +315,8 @@ export function FileUploader({
       setErrors(newErrors);
     }
 
-    if (validIncoming.length === 0) {
-      return;
-    }
+    if (validIncoming.length === 0) return;
 
-    // --- Mode A: Local State Accumulation ---
     if (!onUpload) {
       if (actualMultiple) {
         const mergedFiles = [...value, ...validIncoming].slice(
@@ -294,16 +326,13 @@ export function FileUploader({
         onChange?.(mergedFiles);
       } else {
         const firstIncoming = validIncoming[0];
-
         if (firstIncoming) {
           onChange?.([firstIncoming]);
         }
 
-        // In single file mode, if a new image is selected, clear existing database URL
         const removedUrl = localInitialUrls[0];
-
         if (removedUrl) {
-          setLocalInitialUrls([]);
+          markInitialRemoved(removedUrl);
           onRemoveInitial?.(removedUrl);
         }
       }
@@ -311,81 +340,72 @@ export function FileUploader({
       return;
     }
 
-    // --- Mode B: Immediate Remote Uploads ---
-    const newStatuses: Record<string, FileStatus> = { ...localQueue };
+    const newStatuses: Record<string, FileStatus> = actualMultiple
+      ? { ...localQueue }
+      : {};
     const uploadPromises: Promise<string | undefined>[] = [];
 
-    // Reset single selection if multi is off
     if (!actualMultiple) {
-      // Clear status lists
-      Object.keys(newStatuses).forEach((key) => delete newStatuses[key]);
-
-      // Clear existing server URL in single/avatar mode
       const removedUrl = localInitialUrls[0];
-
       if (removedUrl) {
-        setLocalInitialUrls([]);
+        markInitialRemoved(removedUrl);
         onRemoveInitial?.(removedUrl);
       }
     }
 
     validIncoming.forEach((file) => {
       const key = getFileKey(file);
-      const statusObj: FileStatus = {
+      newStatuses[key] = {
         file,
         progress: 0,
         status: "uploading",
       };
-      newStatuses[key] = statusObj;
 
-      // Trigger actual upload Promise
       const promise = onUpload(file, (progress) => {
+        if (!mountedRef.current) return;
         setLocalQueue((prev) => {
-          if (!prev[key]) {
-            return prev;
-          }
-
+          const entry = prev[key];
+          if (!entry) return prev;
           return {
             ...prev,
-            [key]: { ...prev[key], progress },
+            [key]: { ...entry, progress },
           };
         });
       })
         .then((url) => {
-          setLocalQueue((prev) => {
-            if (!prev[key]) {
-              return prev;
-            }
-
-            return {
-              ...prev,
-              [key]: {
-                ...prev[key],
-                progress: 100,
-                status: "success" as const,
-                url,
-              },
-            };
-          });
-
+          if (mountedRef.current) {
+            setLocalQueue((prev) => {
+              const entry = prev[key];
+              if (!entry) return prev;
+              return {
+                ...prev,
+                [key]: {
+                  ...entry,
+                  progress: 100,
+                  status: "success" as const,
+                  url,
+                },
+              };
+            });
+          }
           return url;
         })
         .catch((err) => {
-          setLocalQueue((prev) => {
-            if (!prev[key]) {
-              return prev;
-            }
-
-            return {
-              ...prev,
-              [key]: {
-                ...prev[key],
-                status: "error" as const,
-                error: err instanceof Error ? err.message : "Upload failed.",
-              },
-            };
-          });
-
+          if (mountedRef.current) {
+            setLocalQueue((prev) => {
+              const entry = prev[key];
+              if (!entry) return prev;
+              return {
+                ...prev,
+                [key]: {
+                  ...entry,
+                  status: "error" as const,
+                  error:
+                    err instanceof Error ? err.message : "Upload failed.",
+                },
+              };
+            });
+          }
           return undefined;
         });
 
@@ -394,23 +414,18 @@ export function FileUploader({
 
     setLocalQueue(newStatuses);
 
-    // Wait for all uploads to complete to fire complete callbacks
     const completedUrls = (await Promise.all(uploadPromises)).filter(
       (url): url is string => typeof url === "string",
     );
 
-    if (completedUrls.length > 0) {
+    if (mountedRef.current && completedUrls.length > 0) {
       onUploadComplete?.(completedUrls);
     }
   };
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
-
-    if (disabled) {
-      return;
-    }
-
+    if (disabled) return;
     setIsDragging(true);
   };
 
@@ -423,10 +438,7 @@ export function FileUploader({
     e.preventDefault();
     setIsDragging(false);
 
-    if (disabled || !e.dataTransfer.files) {
-      return;
-    }
-
+    if (disabled || !e.dataTransfer.files) return;
     void handleFiles(e.dataTransfer.files);
   };
 
@@ -434,8 +446,6 @@ export function FileUploader({
     if (e.target.files && e.target.files.length > 0) {
       void handleFiles(e.target.files);
     }
-
-    // Reset value so selecting/uploading the exact same file again triggers onChange
     e.target.value = "";
   };
 
@@ -447,7 +457,6 @@ export function FileUploader({
       setLocalQueue((prev) => {
         const next = { ...prev };
         delete next[key];
-
         return next;
       });
     } else {
@@ -459,15 +468,12 @@ export function FileUploader({
     e.stopPropagation();
     e.preventDefault();
 
-    // 1. Clear any raw upload queue items
     if (onUpload) {
       const firstKey = Object.keys(localQueue)[0];
-
       if (firstKey) {
         setLocalQueue((prev) => {
           const next = { ...prev };
           delete next[firstKey];
-
           return next;
         });
       }
@@ -475,11 +481,9 @@ export function FileUploader({
       onChange?.([]);
     }
 
-    // 2. Clear any existing database image URLs
     const removedUrl = localInitialUrls[0];
-
     if (removedUrl) {
-      setLocalInitialUrls([]);
+      markInitialRemoved(removedUrl);
       onRemoveInitial?.(removedUrl);
     }
   };
@@ -490,41 +494,6 @@ export function FileUploader({
     }
   };
 
-  // Render icons for files based on MIME types
-  const renderFileIcon = (file: File) => {
-    const type = file.type;
-
-    if (
-      type.includes("sheet") ||
-      type.includes("excel") ||
-      type.includes("csv")
-    ) {
-      return <FileSpreadsheet className="h-5 w-5 shrink-0 text-emerald-600" />;
-    }
-
-    if (
-      type.includes("zip") ||
-      type.includes("tar") ||
-      type.includes("rar") ||
-      type.includes("compressed")
-    ) {
-      return <FileArchive className="h-5 w-5 shrink-0 text-amber-600" />;
-    }
-
-    if (
-      type.includes("pdf") ||
-      type.includes("word") ||
-      type.includes("text")
-    ) {
-      return <FileText className="h-5 w-5 shrink-0 text-blue-600" />;
-    }
-
-    return <File className="h-5 w-5 shrink-0 text-slate-500" />;
-  };
-
-  // --- RENDERS ---
-
-  // 1. Variant: Profile/Avatar Bubble View
   if (variant === "avatar") {
     const firstItemEntry = activeQueue[0];
     const firstKey = firstItemEntry ? firstItemEntry[0] : undefined;
@@ -533,7 +502,6 @@ export function FileUploader({
     const isUploading = firstItem?.status === "uploading";
     const progress = firstItem?.progress || 0;
 
-    // Unified avatar preview url selection (prioritizes local file, then initial url)
     const avatarUrl =
       localAvatarUrl ||
       (localInitialUrls.length > 0 ? localInitialUrls[0] : undefined);
@@ -546,14 +514,18 @@ export function FileUploader({
           ref={fileInputRef}
           className="hidden"
           disabled={disabled || isUploading}
-          accept={accept?.join(",")}
+          accept={accept.join(",")}
           onChange={handleFileInputChange}
+          aria-label="Upload profile image"
         />
 
         <div className="relative flex items-center justify-center">
-          {/* Circular SVG Progress Ring surrounding the avatar during uploads */}
           {isUploading && (
-            <svg className="pointer-events-none absolute inset-0 z-20 h-full w-full scale-102 -rotate-90">
+            <svg
+              viewBox="0 0 96 96"
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-20 size-full scale-102 -rotate-90"
+            >
               <circle
                 cx="48"
                 cy="48"
@@ -566,7 +538,7 @@ export function FileUploader({
                 cx="48"
                 cy="48"
                 r="45"
-                className="stroke-primary transition-all duration-300"
+                className="stroke-primary transition-[stroke-dashoffset] duration-300"
                 strokeWidth="3"
                 fill="transparent"
                 strokeDasharray={2 * Math.PI * 45}
@@ -578,15 +550,18 @@ export function FileUploader({
 
           <div
             role="button"
+            aria-label="Upload profile image"
+            aria-disabled={disabled || isUploading || undefined}
             tabIndex={disabled || isUploading ? -1 : 0}
             onClick={isUploading ? undefined : triggerBrowse}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !isUploading) {
+              if ((e.key === "Enter" || e.key === " ") && !isUploading) {
+                e.preventDefault();
                 triggerBrowse();
               }
             }}
             className={cn(
-              "group relative flex h-24 w-24 cursor-pointer items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-muted-foreground/30 bg-muted/40 outline-hidden transition-all hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+              "group relative flex size-24 cursor-pointer items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-muted-foreground/30 bg-muted/40 outline-hidden transition-[border-color,background-color,transform] hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
               isDragging && "scale-95 border-primary bg-primary/5",
               (disabled || isUploading) &&
                 "cursor-not-allowed opacity-60 hover:border-muted-foreground/30",
@@ -597,14 +572,15 @@ export function FileUploader({
           >
             {avatarUrl ? (
               <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={avatarUrl}
-                  alt="Profile Preview"
-                  className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                  alt="Profile preview"
+                  className="size-full object-cover transition-transform group-hover:scale-105"
                 />
                 {!disabled && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/40 opacity-0 transition-all duration-200 group-hover:opacity-100">
-                    <Camera className="mb-0.5 h-5 w-5 text-white" />
+                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/45 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                    <Camera className="mb-0.5 size-5 text-white" aria-hidden="true" />
                     <span className="text-[9px] font-bold tracking-wider text-white uppercase">
                       Change
                     </span>
@@ -612,8 +588,8 @@ export function FileUploader({
                 )}
               </>
             ) : isUploading ? (
-              <div className="z-10 flex animate-pulse flex-col items-center justify-center gap-0.5">
-                <span className="font-mono text-xs font-bold text-primary">
+              <div className="z-10 flex animate-pulse flex-col items-center justify-center gap-0.5 motion-reduce:animate-none">
+                <span className="font-mono text-xs font-bold tabular-nums text-primary">
                   {progress}%
                 </span>
                 <span className="text-[9px] font-semibold tracking-tight text-muted-foreground uppercase">
@@ -621,13 +597,16 @@ export function FileUploader({
                 </span>
               </div>
             ) : (
-              <div className="flex h-full w-full items-center justify-center bg-linear-to-br from-primary/5 to-primary/15 font-semibold text-primary transition-all duration-300 group-hover:from-primary/10 group-hover:to-primary/20">
+              <div className="flex size-full items-center justify-center bg-primary/10 font-semibold text-primary transition-colors duration-200 group-hover:bg-primary/15">
                 {initials ? (
-                  <span className="text-xl font-bold tracking-tight text-primary/80">
+                  <span className="text-xl font-bold tracking-tight text-primary">
                     {initials}
                   </span>
                 ) : (
-                  <Camera className="h-5 w-5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
+                  <Camera
+                    className="size-5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
+                    aria-hidden="true"
+                  />
                 )}
               </div>
             )}
@@ -636,17 +615,21 @@ export function FileUploader({
           {avatarUrl && !disabled && !isUploading && (
             <button
               type="button"
+              aria-label="Remove profile image"
               onClick={handleRemoveAvatar}
-              className="absolute -top-1 -right-1 z-30 flex h-6 w-6 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-md transition-all hover:scale-110 hover:text-foreground focus:ring-1 focus:ring-ring focus:outline-hidden active:scale-95"
+              className="absolute -top-1 -right-1 z-30 flex size-6 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-md transition-transform hover:scale-110 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden active:scale-95"
               title="Remove profile image"
             >
-              <X className="h-3 w-3" />
+              <X className="size-3" aria-hidden="true" />
             </button>
           )}
         </div>
 
         {errors.length > 0 && (
-          <p className="mt-1 line-clamp-2 max-w-[150px] text-center text-[10px] font-semibold text-destructive">
+          <p
+            role="alert"
+            className="mt-1 line-clamp-2 max-w-[150px] text-center text-[10px] font-semibold text-destructive"
+          >
             {errors[0]}
           </p>
         )}
@@ -654,26 +637,28 @@ export function FileUploader({
     );
   }
 
-  // 2. Variant: Standard Grid/Dashboard View
   return (
-    <div className={cn("w-full space-y-4", className)}>
+    <div className={cn("flex w-full flex-col gap-4", className)}>
       <input
         type="file"
         ref={fileInputRef}
         className="hidden"
         multiple={actualMultiple}
         disabled={disabled}
-        accept={accept?.join(",")}
+        accept={accept.join(",")}
         onChange={handleFileInputChange}
+        aria-label="Upload files"
       />
 
-      {/* Main Drag-and-Drop Area */}
       <div
         role="button"
+        aria-label={placeholder}
+        aria-disabled={disabled || undefined}
         tabIndex={disabled ? -1 : 0}
         onClick={triggerBrowse}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
             triggerBrowse();
           }
         }}
@@ -681,7 +666,7 @@ export function FileUploader({
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          "relative flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-muted-foreground/20 bg-muted/20 px-6 py-10 text-center outline-hidden transition-all hover:border-primary/50 hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+          "relative flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-muted-foreground/20 bg-muted/20 px-6 py-10 text-center outline-hidden transition-[border-color,background-color,transform] hover:border-primary/50 hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
           isDragging && "scale-[0.99] border-primary bg-primary/5",
           disabled &&
             "cursor-not-allowed opacity-50 hover:border-muted-foreground/20 hover:bg-muted/20",
@@ -690,17 +675,18 @@ export function FileUploader({
         <div className="flex flex-col items-center gap-3">
           <div className="pb-2">
             <Upload
+              aria-hidden="true"
               className={cn(
-                "h-6 w-6 text-muted-foreground transition-transform duration-300",
-                isDragging && "translate-y-[-4px] text-primary",
+                "size-6 text-muted-foreground transition-transform duration-300",
+                isDragging && "-translate-y-1 text-primary",
               )}
             />
           </div>
-          <div className="space-y-1.5">
+          <div className="flex flex-col gap-1.5">
             <p className="text-sm font-medium text-foreground">{placeholder}</p>
             <p className="text-xs text-muted-foreground">
               Max file size:{" "}
-              <span className="font-semibold text-foreground/80">
+              <span className="font-semibold tabular-nums text-foreground/80">
                 {maxSize}MB
               </span>{" "}
               •{" "}
@@ -724,51 +710,50 @@ export function FileUploader({
         </div>
       </div>
 
-      {/* Validation Errors Panel */}
       {errors.length > 0 && (
-        <div className="space-y-1 rounded-lg border border-destructive/10 bg-destructive/5 p-3.5">
+        <div
+          role="alert"
+          className="flex flex-col gap-1 rounded-lg border border-destructive/10 bg-destructive/5 p-3.5"
+        >
           {errors.map((err, i) => (
             <div
-              key={i}
+              key={`${err}-${i}`}
               className="flex items-start gap-2 text-xs text-destructive"
             >
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
               <span>{err}</span>
             </div>
           ))}
         </div>
       )}
 
-      {/* File Queue List containing both pre-existing server URLs and newly uploaded local files */}
       {(activeQueue.length > 0 || localInitialUrls.length > 0) && (
         <div className="divide-y overflow-hidden rounded-xl border bg-background shadow-xs">
-          {/* Section A: Pre-existing database file URLs */}
           {localInitialUrls.map((url, idx) => {
             const fileName =
               url.substring(url.lastIndexOf("/") + 1) || `file-${idx}`;
-            const isImage = url.match(/\.(jpeg|jpg|gif|png|webp|svg)/i);
+            const isImage = /\.(jpeg|jpg|gif|png|webp|svg)/i.test(url);
 
             return (
               <div
                 key={`initial-${url}-${idx}`}
                 className="flex items-center gap-3.5 bg-muted/5 p-3.5 transition-colors hover:bg-muted/10"
               >
-                {/* Thumbnail Preview or Icon */}
                 {isImage ? (
                   <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={url}
                       alt={fileName}
-                      className="h-10 w-10 shrink-0 rounded-lg border object-cover"
+                      className="size-10 shrink-0 rounded-lg border object-cover"
                     />
                   </>
                 ) : (
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-muted text-slate-500">
-                    <FileText className="h-5 w-5" />
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+                    <FileText className="size-5" aria-hidden="true" />
                   </div>
                 )}
 
-                {/* File Metadata */}
                 <div className="min-w-0 flex-1 leading-tight">
                   <p className="truncate text-sm font-medium text-foreground">
                     {fileName}
@@ -778,11 +763,10 @@ export function FileUploader({
                   </p>
                 </div>
 
-                {/* Status Indicator & Deletion */}
                 <div className="flex items-center gap-3">
                   <Badge
                     variant="secondary"
-                    className="border-emerald-500/15 bg-emerald-500/10 px-2 py-0.5 text-[10px] tracking-wider text-emerald-600 uppercase"
+                    className="border-emerald-500/15 bg-emerald-500/10 px-2 py-0.5 text-[10px] tracking-wider text-emerald-700 uppercase dark:text-emerald-400"
                   >
                     Saved
                   </Badge>
@@ -792,15 +776,14 @@ export function FileUploader({
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="h-7 w-7 rounded-md p-0 text-muted-foreground/60 hover:bg-muted hover:text-foreground"
+                      aria-label={`Remove ${fileName}`}
+                      className="size-7 rounded-md p-0 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
                       onClick={() => {
-                        setLocalInitialUrls((prev) =>
-                          prev.filter((u) => u !== url),
-                        );
+                        markInitialRemoved(url);
                         onRemoveInitial?.(url);
                       }}
                     >
-                      <X className="h-4 w-4" />
+                      <X className="size-4" aria-hidden="true" />
                     </Button>
                   )}
                 </div>
@@ -808,7 +791,6 @@ export function FileUploader({
             );
           })}
 
-          {/* Section B: Client-side files currently uploading or completed */}
           {activeQueue.map(([key, item]) => {
             const isUploading = item.status === "uploading";
             const isSuccess = item.status === "success";
@@ -822,46 +804,47 @@ export function FileUploader({
                 className="flex flex-col p-3.5 transition-colors hover:bg-muted/10"
               >
                 <div className="flex items-center gap-3.5">
-                  {/* Thumbnail Preview or Icon */}
                   {isImage && previewUrl ? (
                     <>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={previewUrl}
                         alt={item.file.name}
-                        className="h-10 w-10 shrink-0 rounded-lg border object-cover"
+                        className="size-10 shrink-0 rounded-lg border object-cover"
                       />
                     </>
                   ) : (
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-muted">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-muted">
                       {renderFileIcon(item.file)}
                     </div>
                   )}
 
-                  {/* File Metadata */}
                   <div className="min-w-0 flex-1 leading-tight">
                     <p className="truncate text-sm font-medium text-foreground">
                       {item.file.name}
                     </p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
+                    <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
                       {formatBytes(item.file.size)}
                     </p>
                   </div>
 
-                  {/* Operational Controls & Status Icons */}
                   <div className="flex items-center gap-3">
                     {isUploading && (
-                      <span className="shrink-0 font-mono text-xs font-semibold text-primary">
+                      <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-primary">
                         {item.progress}%
                       </span>
                     )}
 
                     {isSuccess && (
-                      <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-500" />
+                      <CheckCircle2
+                        className="size-5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                        aria-hidden="true"
+                      />
                     )}
 
                     {isError && (
                       <div className="flex shrink-0 items-center gap-1.5 text-destructive">
-                        <AlertCircle className="h-5 w-5 shrink-0" />
+                        <AlertCircle className="size-5 shrink-0" aria-hidden="true" />
                         <span className="hidden max-w-[120px] truncate text-[11px] font-semibold sm:inline">
                           {item.error}
                         </span>
@@ -873,20 +856,20 @@ export function FileUploader({
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="h-7 w-7 rounded-md p-0 text-muted-foreground/60 hover:bg-muted hover:text-foreground"
+                        aria-label={`Remove ${item.file.name}`}
+                        className="size-7 rounded-md p-0 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
                         onClick={(e) => removeFile(key, e)}
                       >
-                        <X className="h-4 w-4" />
+                        <X className="size-4" aria-hidden="true" />
                       </Button>
                     )}
                   </div>
                 </div>
 
-                {/* Inline Progress Bar for Uploading items */}
                 {isUploading && (
                   <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-muted">
                     <div
-                      className="h-1 animate-pulse rounded-full bg-primary transition-all duration-150"
+                      className="h-1 animate-pulse rounded-full bg-primary transition-[width] duration-150 motion-reduce:animate-none"
                       style={{
                         width: `${item.progress}%`,
                       }}

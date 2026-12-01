@@ -183,7 +183,11 @@ export function canTakeAction(
   const step = definition.steps[instance.currentStepIndex];
   const stepState = instance.stepStates[instance.currentStepIndex];
   if (!step || !stepState || stepState.status !== "in_progress") return false;
-  const inStep = step.approvers.some((a) => a.id === approverId);
+  const inStep =
+    step.approvers.some((a) => a.id === approverId) ||
+    stepState.actions.some(
+      (a) => a.decision === "delegate" && a.delegatedTo?.id === approverId
+    );
   if (decision === "delegate") return inStep;
   return inStep;
 }
@@ -225,9 +229,6 @@ export function applyApprovalAction(
   }
 
   if (action.decision === "delegate" && action.delegatedTo) {
-    if (!currentStep.approvers.some((a) => a.id === action.delegatedTo?.id)) {
-      currentStep.approvers = [...currentStep.approvers, action.delegatedTo];
-    }
     return next;
   }
 
@@ -327,7 +328,21 @@ export function useApprovalWorkflow({
     defaultInstance ?? createWorkflowInstance(effectiveDefinition)
   );
 
-  const effectiveInstance = isControlledInstance ? (instance as WorkflowInstanceState) : internalInstance;
+  const rawInstance = isControlledInstance ? (instance as WorkflowInstanceState) : internalInstance;
+
+  const effectiveInstance = React.useMemo(() => {
+    const step = effectiveDefinition.steps[rawInstance.currentStepIndex];
+    const stepState = rawInstance.stepStates[rawInstance.currentStepIndex];
+    if (!step || !stepState || stepState.overdue || !isStepOverdue(step, stepState)) {
+      return rawInstance;
+    }
+    return {
+      ...rawInstance,
+      stepStates: rawInstance.stepStates.map((s, idx) =>
+        idx === rawInstance.currentStepIndex ? { ...s, overdue: true } : s
+      ),
+    };
+  }, [effectiveDefinition, rawInstance]);
 
   const setDefinition = React.useCallback(
     (next: WorkflowDefinition) => {
@@ -361,22 +376,22 @@ export function useApprovalWorkflow({
     [effectiveDefinition, effectiveInstance, onAction, onStepChange, setInstance]
   );
 
+  const onOverdueRef = React.useRef(onOverdue);
+  const notifiedOverdueKeyRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    onOverdueRef.current = onOverdue;
+  });
+
   React.useEffect(() => {
     const step = effectiveDefinition.steps[effectiveInstance.currentStepIndex];
     const stepState = effectiveInstance.stepStates[effectiveInstance.currentStepIndex];
-    if (!step || !stepState) return;
-    const overdue = isStepOverdue(step, stepState);
-    if (overdue && !stepState.overdue) {
-      const next = {
-        ...effectiveInstance,
-        stepStates: effectiveInstance.stepStates.map((s, idx) =>
-          idx === effectiveInstance.currentStepIndex ? { ...s, overdue: true } : s
-        ),
-      };
-      setInstance(next);
-      onOverdue?.(step, effectiveInstance.currentStepIndex, next);
+    if (!step || !stepState || !stepState.overdue) return;
+    const overdueKey = `${step.id}:${stepState.startedAt ?? ""}`;
+    if (notifiedOverdueKeyRef.current !== overdueKey) {
+      notifiedOverdueKeyRef.current = overdueKey;
+      onOverdueRef.current?.(step, effectiveInstance.currentStepIndex, effectiveInstance);
     }
-  }, [effectiveDefinition, effectiveInstance, onOverdue, setInstance]);
+  }, [effectiveDefinition, effectiveInstance]);
 
   return {
     definition: effectiveDefinition,
@@ -385,6 +400,14 @@ export function useApprovalWorkflow({
     setInstance,
     submitAction,
   };
+}
+
+function slugify(value: string) {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
 export interface ApprovalWorkflowBuilderProps extends UseApprovalWorkflowOptions {
@@ -401,23 +424,22 @@ export function ApprovalWorkflowBuilder({
   showAdvancedFields = false,
   approverOptions = [],
   onResolveApprovers,
-  approverSearchPlaceholder = "Search approvers...",
+  approverSearchPlaceholder = "Search approvers…",
   className,
   ...options
 }: ApprovalWorkflowBuilderProps) {
   const { definition, setDefinition } = useApprovalWorkflow(options);
+  const builderId = React.useId();
+
+  const optionMap = React.useMemo(
+    () => new Map(approverOptions.map((opt) => [opt.value, opt])),
+    [approverOptions],
+  );
 
   const updateStep = (idx: number, partial: Partial<WorkflowStep>) => {
     const steps = definition.steps.map((step, index) => (index === idx ? { ...step, ...partial } : step));
     setDefinition({ ...definition, steps });
   };
-
-  const slugify = (value: string) =>
-    value
-      .toLowerCase()
-      .trim()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "");
 
   const addStep = () => {
     setDefinition({
@@ -449,21 +471,21 @@ export function ApprovalWorkflowBuilder({
   };
 
   return (
-    <div className={cn("space-y-4", className)}>
-      <Card className="p-4 space-y-3">
-        <div className="space-y-1">
-          <Label htmlFor="workflow-title">Workflow Title</Label>
+    <div className={cn("flex flex-col gap-4", className)}>
+      <Card className="flex flex-col gap-3 p-4">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={`${builderId}-title`}>Workflow Title</Label>
           <Input
-            id="workflow-title"
+            id={`${builderId}-title`}
             value={definition.title}
             onChange={(e) => setDefinition({ ...definition, title: e.target.value })}
             disabled={readonly}
           />
         </div>
-        <div className="space-y-1">
-          <Label htmlFor="workflow-description">Description</Label>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={`${builderId}-description`}>Description</Label>
           <Textarea
-            id="workflow-description"
+            id={`${builderId}-description`}
             value={definition.description ?? ""}
             onChange={(e) => setDefinition({ ...definition, description: e.target.value })}
             disabled={readonly}
@@ -472,143 +494,167 @@ export function ApprovalWorkflowBuilder({
         </div>
       </Card>
 
-      {definition.steps.map((step, idx) => (
-        <Card key={step.id} className="p-4 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="text-sm font-semibold">{step.title || `Step ${idx + 1}`}</p>
-              <p className="text-xs text-muted-foreground">Configure approvers, rule, and SLA.</p>
-            </div>
-            {!readonly && (
-              <Button variant="ghost" size="icon" onClick={() => removeStep(idx)} disabled={definition.steps.length <= 1}>
-                <Trash2 className="size-4" />
-              </Button>
-            )}
-          </div>
-          <Separator />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <Label>Step Title</Label>
-              <Input
-                value={step.title}
-                onChange={(e) => {
-                  const title = e.target.value;
-                  updateStep(idx, {
-                    title,
-                    ...(showAdvancedFields ? {} : { id: slugify(title) || `step-${idx + 1}` }),
-                  });
-                }}
-                disabled={readonly}
-              />
-            </div>
-            {showAdvancedFields ? (
-              <div className="space-y-1">
-                <Label>Step Id</Label>
-                <Input value={step.id} onChange={(e) => updateStep(idx, { id: e.target.value })} disabled={readonly} />
+      {definition.steps.map((step, idx) => {
+        const stepKey = `${builderId}-step-${idx}`;
+        return (
+          <Card key={step.id} className="flex flex-col gap-3 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold">{step.title || `Step ${idx + 1}`}</p>
+                <p className="text-xs text-muted-foreground">Configure approvers, rule, and SLA.</p>
               </div>
-            ) : null}
-            <div className="space-y-1 sm:col-span-2">
-              <Label>Step Description</Label>
-              <Textarea
-                value={step.description ?? ""}
-                onChange={(e) => updateStep(idx, { description: e.target.value })}
-                disabled={readonly}
-                className="min-h-16"
-              />
+              {!readonly && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Remove ${step.title || `Step ${idx + 1}`}`}
+                  onClick={() => removeStep(idx)}
+                  disabled={definition.steps.length <= 1}
+                >
+                  <Trash2 className="size-4" aria-hidden="true" />
+                </Button>
+              )}
             </div>
-            <div className="space-y-1">
-              <Label>Approval Rule</Label>
-              <Select
-                value={step.rule ?? "all"}
-                onValueChange={(v) => updateStep(idx, { rule: v as WorkflowStepRule })}
-                disabled={readonly}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All approvers</SelectItem>
-                  <SelectItem value="any">Any approver</SelectItem>
-                  <SelectItem value="count">Count-based</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label>SLA Hours</Label>
-              <Input
-                type="number"
-                min={1}
-                value={step.slaHours ?? 24}
-                onChange={(e) => updateStep(idx, { slaHours: Number(e.target.value || 0) })}
-                disabled={readonly}
-              />
-            </div>
-            {(step.rule ?? "all") === "count" && (
-              <div className="space-y-1">
-                <Label>Minimum Approvals</Label>
+            <Separator />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <Label htmlFor={`${stepKey}-title`}>Step Title</Label>
                 <Input
-                  type="number"
-                  min={1}
-                  max={step.approvers.length || 1}
-                  value={step.minApprovals ?? 1}
-                  onChange={(e) => updateStep(idx, { minApprovals: Number(e.target.value || 1) })}
+                  id={`${stepKey}-title`}
+                  value={step.title}
+                  onChange={(e) => {
+                    const title = e.target.value;
+                    updateStep(idx, {
+                      title,
+                      ...(showAdvancedFields ? {} : { id: slugify(title) || `step-${idx + 1}` }),
+                    });
+                  }}
                   disabled={readonly}
                 />
               </div>
-            )}
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-medium uppercase text-muted-foreground">Approvers</p>
-            </div>
-            <SearchSelect
-              multiple
-              disabled={readonly}
-              options={approverOptions}
-              onSearch={onResolveApprovers}
-              value={step.approvers.map((a) => a.id)}
-              onChange={(values: string[] | string | undefined) => {
-                const selected = Array.isArray(values) ? values : values ? [values] : [];
-                const optionMap = new Map(approverOptions.map((opt) => [opt.value, opt]));
-                updateStep(idx, {
-                  approvers: selected.map((id) => {
-                    const existing = step.approvers.find((a) => a.id === id);
-                    if (existing) return existing;
-                    const option = optionMap.get(id);
-                    return {
-                      id,
-                      name: option?.label ?? id,
-                      role: option?.role,
-                    };
-                  }),
-                });
-              }}
-              placeholder="Assign approvers..."
-              searchPlaceholder={approverSearchPlaceholder}
-            />
-            <div className="flex flex-wrap gap-1.5">
-              {step.approvers.map((approver) => (
-                <Badge key={approver.id} variant="secondary" className="gap-1">
-                  <span>{approver.name}</span>
-                  {approver.role ? <span className="text-[10px] text-muted-foreground">({approver.role})</span> : null}
-                </Badge>
-              ))}
-            </div>
-            {showAdvancedFields && !readonly ? (
-              <div className="flex items-center justify-end">
-                <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => addApprover(idx)}>
-                  <UserPlus2 className="size-3.5" />
-                  Add Manual Approver
-                </Button>
+              {showAdvancedFields ? (
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor={`${stepKey}-id`}>Step ID</Label>
+                  <Input
+                    id={`${stepKey}-id`}
+                    value={step.id}
+                    onChange={(e) => updateStep(idx, { id: e.target.value })}
+                    disabled={readonly}
+                  />
+                </div>
+              ) : null}
+              <div className="flex flex-col gap-1 sm:col-span-2">
+                <Label htmlFor={`${stepKey}-description`}>Step Description</Label>
+                <Textarea
+                  id={`${stepKey}-description`}
+                  value={step.description ?? ""}
+                  onChange={(e) => updateStep(idx, { description: e.target.value })}
+                  disabled={readonly}
+                  className="min-h-16"
+                />
               </div>
-            ) : null}
-          </div>
-        </Card>
-      ))}
+              <div className="flex flex-col gap-1">
+                <Label htmlFor={`${stepKey}-rule`}>Approval Rule</Label>
+                <Select
+                  value={step.rule ?? "all"}
+                  onValueChange={(v) => updateStep(idx, { rule: v as WorkflowStepRule })}
+                  disabled={readonly}
+                >
+                  <SelectTrigger id={`${stepKey}-rule`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All approvers</SelectItem>
+                    <SelectItem value="any">Any approver</SelectItem>
+                    <SelectItem value="count">Count-based</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor={`${stepKey}-sla`}>SLA Hours</Label>
+                <Input
+                  id={`${stepKey}-sla`}
+                  type="number"
+                  min={1}
+                  value={step.slaHours ?? 24}
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    updateStep(idx, { slaHours: Number.isFinite(parsed) && parsed > 0 ? parsed : 1 });
+                  }}
+                  disabled={readonly}
+                />
+              </div>
+              {(step.rule ?? "all") === "count" && (
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor={`${stepKey}-min-approvals`}>Minimum Approvals</Label>
+                  <Input
+                    id={`${stepKey}-min-approvals`}
+                    type="number"
+                    min={1}
+                    max={step.approvers.length || 1}
+                    value={step.minApprovals ?? 1}
+                    onChange={(e) => {
+                      const parsed = Number(e.target.value);
+                      updateStep(idx, { minApprovals: Number.isFinite(parsed) && parsed >= 1 ? parsed : 1 });
+                    }}
+                    disabled={readonly}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-medium uppercase text-muted-foreground">Approvers</p>
+              </div>
+              <SearchSelect
+                multiple
+                disabled={readonly}
+                options={approverOptions}
+                onSearch={onResolveApprovers}
+                value={step.approvers.map((a) => a.id)}
+                onChange={(values: string[] | string | undefined) => {
+                  const selected = Array.isArray(values) ? values : values ? [values] : [];
+                  updateStep(idx, {
+                    approvers: selected.map((id) => {
+                      const existing = step.approvers.find((a) => a.id === id);
+                      if (existing) return existing;
+                      const option = optionMap.get(id);
+                      return {
+                        id,
+                        name: option?.label ?? id,
+                        role: option?.role,
+                      };
+                    }),
+                  });
+                }}
+                placeholder="Assign approvers…"
+                searchPlaceholder={approverSearchPlaceholder}
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {step.approvers.map((approver) => (
+                  <Badge key={approver.id} variant="secondary" className="gap-1">
+                    <span>{approver.name}</span>
+                    {approver.role ? <span className="text-[10px] text-muted-foreground">({approver.role})</span> : null}
+                  </Badge>
+                ))}
+              </div>
+              {showAdvancedFields && !readonly ? (
+                <div className="flex items-center justify-end">
+                  <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => addApprover(idx)}>
+                    <UserPlus2 className="size-3.5" aria-hidden="true" />
+                    Add Manual Approver
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          </Card>
+        );
+      })}
       {!readonly && (
-        <Button variant="secondary" className="w-full gap-1.5" onClick={addStep}>
-          <Plus className="size-4" />
+        <Button type="button" variant="secondary" className="w-full gap-1.5" onClick={addStep}>
+          <Plus className="size-4" aria-hidden="true" />
           Add Step
         </Button>
       )}
@@ -628,16 +674,18 @@ export function ApprovalWorkflowTimeline({
   className,
 }: ApprovalWorkflowTimelineProps) {
   return (
-    <Card className={cn("p-4 space-y-3", className)}>
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="font-semibold">{definition.title}</p>
+    <Card className={cn("flex flex-col gap-3 p-4", className)}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="truncate font-semibold">{definition.title}</p>
           <p className="text-xs text-muted-foreground">{definition.description || "Workflow timeline view."}</p>
         </div>
-        <Badge variant={statusBadgeVariant(instance.status)}>{instance.status.replace("_", " ")}</Badge>
+        <Badge variant={statusBadgeVariant(instance.status)} className="shrink-0">
+          {instance.status.replace("_", " ")}
+        </Badge>
       </div>
       <Separator />
-      <div className="space-y-3">
+      <div className="flex flex-col gap-3">
         {definition.steps.map((step, idx) => {
           const state = instance.stepStates[idx];
           const current = idx === instance.currentStepIndex;
@@ -645,20 +693,32 @@ export function ApprovalWorkflowTimeline({
           return (
             <div key={step.id} className="rounded-md border p-3">
               <div className="flex items-start justify-between gap-3">
-                <div>
+                <div className="min-w-0">
                   <p className="text-sm font-semibold">{step.title}</p>
                   <p className="text-xs text-muted-foreground">{step.description || "No description"}</p>
                 </div>
-                <div className="flex items-center gap-2">
-                  {current && state?.status === "in_progress" && <Clock3 className="size-4 text-primary" />}
-                  {overdue && <AlertTriangle className="size-4 text-amber-500" />}
-                  {state?.status === "approved" && <CheckCircle2 className="size-4 text-emerald-600" />}
-                  {state?.status === "rejected" && <XCircle className="size-4 text-destructive" />}
-                  {state?.status === "returned" && <Undo2 className="size-4 text-orange-500" />}
-                  <Badge variant={statusBadgeVariant(state?.status ?? "pending")}>{(state?.status ?? "pending").replace("_", " ")}</Badge>
+                <div className="flex shrink-0 items-center gap-2">
+                  {current && state?.status === "in_progress" && (
+                    <Clock3 className="size-4 text-primary" aria-hidden="true" />
+                  )}
+                  {overdue && (
+                    <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  )}
+                  {state?.status === "approved" && (
+                    <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  )}
+                  {state?.status === "rejected" && (
+                    <XCircle className="size-4 text-destructive" aria-hidden="true" />
+                  )}
+                  {state?.status === "returned" && (
+                    <Undo2 className="size-4 text-orange-600 dark:text-orange-400" aria-hidden="true" />
+                  )}
+                  <Badge variant={statusBadgeVariant(state?.status ?? "pending")}>
+                    {(state?.status ?? "pending").replace("_", " ")}
+                  </Badge>
                 </div>
               </div>
-              <div className="mt-2 text-xs text-muted-foreground">
+              <div className="mt-2 text-xs text-muted-foreground tabular-nums">
                 Rule: <span className="font-medium text-foreground">{step.rule ?? "all"}</span>
                 {" • "}
                 Approvers: <span className="font-medium text-foreground">{step.approvers.length}</span>

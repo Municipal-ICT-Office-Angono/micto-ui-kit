@@ -42,7 +42,11 @@ function getFilesRecursively(dir: string): string[] {
     const fullPath = path.join(dir, file)
     if (fs.statSync(fullPath).isDirectory()) {
       result = result.concat(getFilesRecursively(fullPath))
-    } else if (file.endsWith(".tsx") || file.endsWith(".ts")) {
+    } else if (
+      (file.endsWith(".tsx") || file.endsWith(".ts")) &&
+      !file.includes(".test.") &&
+      !file.includes(".spec.")
+    ) {
       result.push(fullPath)
     }
   }

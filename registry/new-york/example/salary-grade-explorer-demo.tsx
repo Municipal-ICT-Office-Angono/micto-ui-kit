@@ -33,112 +33,99 @@ export default function SalaryGradeExplorerDemo() {
     netSalary: number;
   } | undefined>(undefined);
 
-  // Simulated API handler performing standard backend-driven calculations
-  const calculatePayrollOnBackend = React.useCallback(
+  const calculatePayrollSnapshot = React.useCallback(
     (g: number, s: number, additions: string[], deductions: string[]) => {
-      setIsLoading(true);
+      const baseSalary = Math.round(13000 * Math.pow(1.075, g - 1));
+      const basic = Math.round(baseSalary * Math.pow(1.015, s - 1));
 
-      // Simulate a network latency delay of 450ms
-      setTimeout(() => {
-        // Calculate basic salary based on standardized SSL formula
-        const baseSalary = Math.round(13000 * Math.pow(1.075, g - 1));
-        const basic = Math.round(baseSalary * Math.pow(1.015, s - 1));
+      const activeAdditions = defaultAdditionsList.filter((a) => additions.includes(a.id));
+      const allowances: SalaryBreakdownItem[] = [
+        {
+          label: "PERA (Personnel Economic Relief Allowance)",
+          amount: 2000,
+          category: "allowance",
+        },
+      ];
+      activeAdditions.forEach((add) => {
+        allowances.push({ label: add.label, amount: add.defaultAmount, category: "allowance" });
+      });
 
-        // Assemble active additions
-        const activeAdditions = defaultAdditionsList.filter((a) => additions.includes(a.id));
-        const allowances: SalaryBreakdownItem[] = [
-          {
-            label: "PERA (Personnel Economic Relief Allowance)",
-            amount: 2000,
-            category: "allowance",
-          },
-        ];
-        activeAdditions.forEach((add) => {
-          allowances.push({ label: add.label, amount: add.defaultAmount, category: "allowance" });
-        });
+      const totalAllowances = allowances.reduce((sum, item) => sum + item.amount, 0);
+      const grossSalary = basic + totalAllowances;
 
-        const totalAllowances = allowances.reduce((sum, item) => sum + item.amount, 0);
-        const grossSalary = basic + totalAllowances;
+      const deductionItems: SalaryBreakdownItem[] = [];
 
-        // Assemble statutory & voluntary deductions
-        const deductionItems: SalaryBreakdownItem[] = [];
+      const gsis = Math.round(basic * 0.09);
+      deductionItems.push({
+        label: "GSIS Retirement Contribution (9%)",
+        amount: gsis,
+        category: "statutory",
+      });
 
-        // 1. GSIS Personal Share (9% of Basic)
-        const gsis = Math.round(basic * 0.09);
+      const phBase = Math.min(basic, 10000);
+      const philhealth = Math.round(phBase * 0.025);
+      deductionItems.push({
+        label: "PhilHealth Insurance Contribution",
+        amount: philhealth,
+        category: "statutory",
+      });
+
+      deductionItems.push({
+        label: "Pag-IBIG Contribution",
+        amount: 100,
+        category: "statutory",
+      });
+
+      const taxableIncome = basic - gsis - philhealth - 100;
+      const birTax = taxableIncome > 20833 ? Math.round((taxableIncome - 20833) * 0.15) : 0;
+      if (birTax > 0) {
         deductionItems.push({
-          label: "GSIS Retirement Contribution (9%)",
-          amount: gsis,
-          category: "statutory",
+          label: "BIR Withholding Tax (Standard Bracket)",
+          amount: birTax,
+          category: "tax",
         });
+      }
 
-        // 2. PhilHealth Share (2.5% capped at 10,000 monthly base = 250)
-        const phBase = Math.min(basic, 10000);
-        const philhealth = Math.round(phBase * 0.025);
+      const activeDeductions = defaultDeductionsList.filter((d) => deductions.includes(d.id));
+      activeDeductions.forEach((ded) => {
         deductionItems.push({
-          label: "PhilHealth Insurance Contribution",
-          amount: philhealth,
-          category: "statutory",
+          label: ded.label,
+          amount: ded.defaultAmount,
+          category: "voluntary",
         });
+      });
 
-        // 3. Pag-IBIG flat contribution
-        deductionItems.push({
-          label: "Pag-IBIG Contribution",
-          amount: 100,
-          category: "statutory",
-        });
+      const totalDeductions = deductionItems.reduce((sum, item) => sum + item.amount, 0);
+      const netSalary = grossSalary - totalDeductions;
 
-        // 4. BIR tax calculation
-        const taxableIncome = basic - gsis - philhealth - 100;
-        const birTax = taxableIncome > 20833 ? Math.round((taxableIncome - 20833) * 0.15) : 0;
-        if (birTax > 0) {
-          deductionItems.push({
-            label: "BIR Withholding Tax (Standard Bracket)",
-            amount: birTax,
-            category: "tax",
-          });
-        }
-
-        // 5. Voluntary deductions
-        const activeDeductions = defaultDeductionsList.filter((d) => deductions.includes(d.id));
-        activeDeductions.forEach((ded) => {
-          deductionItems.push({
-            label: ded.label,
-            amount: ded.defaultAmount,
-            category: "voluntary",
-          });
-        });
-
-        const totalDeductions = deductionItems.reduce((sum, item) => sum + item.amount, 0);
-        const netSalary = grossSalary - totalDeductions;
-
-        // Update single source of truth results state
-        setPayrollResult({
-          basicSalary: basic,
-          allowances,
-          deductions: deductionItems,
-          grossSalary,
-          totalDeductions,
-          netSalary,
-        });
-
-        setIsLoading(false);
-      }, 450);
+      return {
+        basicSalary: basic,
+        allowances,
+        deductions: deductionItems,
+        grossSalary,
+        totalDeductions,
+        netSalary,
+      };
     },
     [],
   );
 
-  // Initialize initial calculation
   React.useEffect(() => {
-    calculatePayrollOnBackend(grade, step, checkedAdditions, checkedDeductions);
-  }, [grade, step, checkedAdditions, checkedDeductions, calculatePayrollOnBackend]);
+    const timer = setTimeout(() => {
+      setPayrollResult(calculatePayrollSnapshot(grade, step, checkedAdditions, checkedDeductions));
+      setIsLoading(false);
+    }, 450);
 
-  // Handle selection pipeline updates
+    return () => clearTimeout(timer);
+  }, [grade, step, checkedAdditions, checkedDeductions, calculatePayrollSnapshot]);
+
   const handleSelectionChange = (
     g: number,
     s: number,
     additions: string[],
     deductions: string[],
   ) => {
+    setIsLoading(true);
     setGrade(g);
     setStep(s);
     setCheckedAdditions(additions);

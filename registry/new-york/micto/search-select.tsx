@@ -2,7 +2,7 @@
 
 /**
  * @title Search Select
- * @description A beautiful searchable combobox supporting single/multi selection.
+ * @description A searchable combobox supporting single and multi-select modes with optional async search.
  * @categories react, component
  */
 import { Check, ChevronsUpDown, X } from "lucide-react";
@@ -22,9 +22,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-
-// --- Types ---
 
 export type SearchSelectSize = "compact" | "default" | "large";
 
@@ -69,8 +68,6 @@ export interface SearchSelectProps {
   className?: string;
 }
 
-// --- Size Variant Configurations ---
-
 const sizeStyles: Record<
   SearchSelectSize,
   {
@@ -86,42 +83,37 @@ const sizeStyles: Record<
     container: "h-8 min-h-8 px-2.5 py-1 text-xs",
     text: "text-xs font-normal",
     badge: "py-0 pr-0.5 pl-1.5 text-[11px]",
-    badgeClose: "h-3 w-3",
-    icon: "h-3.5 w-3.5",
-    avatar: "h-3.5 w-3.5",
+    badgeClose: "size-3",
+    icon: "size-3.5",
+    avatar: "size-3.5",
   },
   default: {
     container: "h-auto min-h-10 px-3 py-2 text-sm",
     text: "text-sm font-normal",
     badge: "py-0.5 pr-1 pl-2 text-xs",
-    badgeClose: "h-3 w-3",
-    icon: "h-4 w-4",
-    avatar: "h-4 w-4",
+    badgeClose: "size-3",
+    icon: "size-4",
+    avatar: "size-4",
   },
   large: {
     container: "h-auto min-h-12 px-4 py-2.5 text-base md:text-sm",
     text: "text-base md:text-sm font-normal",
     badge: "py-1 pr-1.5 pl-2.5 text-sm",
-    badgeClose: "h-4 w-4",
-    icon: "h-5 w-5",
-    avatar: "h-5 w-5",
+    badgeClose: "size-4",
+    icon: "size-5",
+    avatar: "size-5",
   },
 };
-
-// --- Debounce Hook (Zero-Dependency) ---
 
 function useDebounce<T>(value: T, delay = 300): T {
   const [debouncedValue, setDebouncedValue] = React.useState<T>(value);
   React.useEffect(() => {
     const handler = setTimeout(() => setDebouncedValue(value), delay);
-
     return () => clearTimeout(handler);
   }, [value, delay]);
 
   return debouncedValue;
 }
-
-// --- Component ---
 
 export function SearchSelect({
   options = [],
@@ -130,8 +122,8 @@ export function SearchSelect({
   value,
   onChange,
   multiple = false,
-  placeholder = "Select option...",
-  searchPlaceholder = "Search...",
+  placeholder = "Select option…",
+  searchPlaceholder = "Search…",
   emptyMessage = "No results found.",
   disabled = false,
   size = "default",
@@ -147,10 +139,11 @@ export function SearchSelect({
   >([]);
   const [isLoading, setIsLoading] = React.useState(false);
 
+  const listId = React.useId();
   const attemptedValuesRef = React.useRef(new Set<string>());
+  const searchSeqRef = React.useRef(0);
   const styles = sizeStyles[size] ?? sizeStyles.default;
 
-  // Derived map of all known options across props, search results, and persisted selections
   const allKnownOptions = React.useMemo(() => {
     const map = new Map<string, SearchSelectOption>();
     for (const opt of [
@@ -166,7 +159,6 @@ export function SearchSelect({
     return map;
   }, [options, initialOptions, persistedOptions, searchResults]);
 
-  // Normalized selected values as array of strings
   const selectedValues = React.useMemo(() => {
     if (value === undefined || value === null || value === "") {
       return [];
@@ -176,7 +168,6 @@ export function SearchSelect({
     return arr.map(String);
   }, [value]);
 
-  // Helper to safely append new search results to persisted options
   const mergePersistedOptions = React.useCallback(
     (newItems: SearchSelectOption[]) => {
       if (!newItems || newItems.length === 0) return;
@@ -195,7 +186,6 @@ export function SearchSelect({
     [],
   );
 
-  // Pre-fetch default options if onSearch is defined and selected values are missing from cache
   React.useEffect(() => {
     if (!onSearch || selectedValues.length === 0) {
       return;
@@ -235,27 +225,28 @@ export function SearchSelect({
 
   const debouncedQuery = useDebounce(searchQuery, 300);
 
-  // Handle Async Searching (when dropdown menu is open)
   React.useEffect(() => {
     if (!onSearch || !open) {
       return;
     }
 
     let isMounted = true;
+    const requestSeq = ++searchSeqRef.current;
+
     const fetchResults = async () => {
       setIsLoading(true);
 
       try {
         const results = await onSearch(debouncedQuery);
 
-        if (isMounted) {
+        if (isMounted && requestSeq === searchSeqRef.current) {
           setSearchResults(results);
           mergePersistedOptions(results);
         }
       } catch (error) {
         console.error("SearchSelect fetching error:", error);
       } finally {
-        if (isMounted) {
+        if (isMounted && requestSeq === searchSeqRef.current) {
           setIsLoading(false);
         }
       }
@@ -279,7 +270,6 @@ export function SearchSelect({
     }
   };
 
-  // Determine displayed options for the command list
   const displayedOptions = React.useMemo(() => {
     if (!onSearch) {
       return options;
@@ -323,7 +313,6 @@ export function SearchSelect({
     }
   };
 
-  // Resolve matching Option labels for rendering
   const getSelectedLabels = React.useMemo(() => {
     return selectedValues.map((val) => {
       const cached = allKnownOptions.get(val);
@@ -332,19 +321,23 @@ export function SearchSelect({
   }, [selectedValues, allKnownOptions]);
 
   return (
-    <Popover open={disabled ? false : open} onOpenChange={handleOpenChange} modal={true}>
+    <Popover
+      open={disabled ? false : open}
+      onOpenChange={handleOpenChange}
+      modal={true}
+    >
       <PopoverTrigger asChild disabled={disabled}>
         <div
           role="combobox"
           aria-expanded={disabled ? false : open}
           aria-disabled={disabled}
-          aria-controls="radix-combobox"
+          aria-controls={open ? listId : undefined}
           tabIndex={disabled ? -1 : 0}
           className={cn(
             "flex w-full min-w-0 items-center justify-between rounded-lg border border-input bg-background font-normal shadow-xs ring-offset-background transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden",
             styles.container,
             disabled
-              ? "cursor-not-allowed opacity-50 pointer-events-none hover:bg-transparent"
+              ? "pointer-events-none cursor-not-allowed opacity-50 hover:bg-transparent"
               : "cursor-pointer hover:bg-muted/10",
             selectedValues.length === 0 && "text-muted-foreground",
             className,
@@ -367,7 +360,7 @@ export function SearchSelect({
             }
           }}
         >
-          <div className="flex flex-1 min-w-0 flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
             {getSelectedLabels.length === 0 ? (
               <span className={styles.text}>{placeholder}</span>
             ) : multiple ? (
@@ -384,9 +377,11 @@ export function SearchSelect({
                   <button
                     type="button"
                     disabled={disabled}
+                    aria-label={`Remove ${item.label}`}
                     className={cn(
-                      "ml-0.5 rounded-full p-0.5 text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground",
-                      disabled && "cursor-not-allowed opacity-50 pointer-events-none",
+                      "ml-0.5 rounded-full p-0.5 text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+                      disabled &&
+                        "pointer-events-none cursor-not-allowed opacity-50",
                     )}
                     onClick={(e) => {
                       if (disabled) {
@@ -397,30 +392,37 @@ export function SearchSelect({
                       handleRemove(item.value, e);
                     }}
                     onKeyDown={(e) => {
-                      if (disabled) return;
-                      if (e.key === "Enter") {
-                        handleRemove(item.value, (e as unknown) as React.MouseEvent);
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.stopPropagation();
                       }
                     }}
                   >
-                    <X className={styles.badgeClose} />
+                    <X className={styles.badgeClose} aria-hidden="true" />
                   </button>
                 </Badge>
               ))
             ) : (
               <div className="flex min-w-0 items-center gap-2">
                 {getSelectedLabels[0]?.avatar && (
-                  <img
-                    src={getSelectedLabels[0].avatar}
-                    alt={getSelectedLabels[0].label}
-                    className={cn("rounded-full object-cover", styles.avatar)}
-                  />
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={getSelectedLabels[0].avatar}
+                      alt={getSelectedLabels[0].label}
+                      className={cn("rounded-full object-cover", styles.avatar)}
+                    />
+                  </>
                 )}
-                <span className={cn("truncate", styles.text)}>{getSelectedLabels[0]?.label}</span>
+                <span className={cn("truncate", styles.text)}>
+                  {getSelectedLabels[0]?.label}
+                </span>
               </div>
             )}
           </div>
-          <ChevronsUpDown className={cn("ml-2 shrink-0 opacity-50", styles.icon)} />
+          <ChevronsUpDown
+            className={cn("ml-2 shrink-0 opacity-50", styles.icon)}
+            aria-hidden="true"
+          />
         </div>
       </PopoverTrigger>
 
@@ -433,12 +435,9 @@ export function SearchSelect({
           shouldFilter={!onSearch}
           filter={(val, search, keywords) => {
             const extendValue = val + " " + (keywords ?? []).join(" ");
-
-            if (extendValue.toLowerCase().includes(search.toLowerCase())) {
-              return 1;
-            }
-
-            return 0;
+            return extendValue.toLowerCase().includes(search.toLowerCase())
+              ? 1
+              : 0;
           }}
         >
           <CommandInput
@@ -447,22 +446,21 @@ export function SearchSelect({
             onValueChange={setSearchQuery}
             className="h-10 border-none focus:ring-0"
           />
-          <CommandList className="max-h-75 overflow-y-auto p-1">
+          <CommandList id={listId} className="max-h-75 overflow-y-auto p-1">
             {isLoading ? (
               <div className="flex flex-col gap-2.5 px-4 py-6">
-                {/* Visual Premium Skeletons */}
                 <div className="flex items-center gap-3">
-                  <div className="h-8 w-8 animate-pulse rounded-full bg-muted" />
-                  <div className="flex-1 space-y-1.5">
-                    <div className="h-3.5 w-[60%] animate-pulse rounded bg-muted" />
-                    <div className="h-2.5 w-[40%] animate-pulse rounded bg-muted" />
+                  <Skeleton className="size-8 rounded-full motion-reduce:animate-none" />
+                  <div className="flex flex-1 flex-col gap-1.5">
+                    <Skeleton className="h-3.5 w-[60%] motion-reduce:animate-none" />
+                    <Skeleton className="h-2.5 w-[40%] motion-reduce:animate-none" />
                   </div>
                 </div>
                 <div className="flex items-center gap-3 opacity-60">
-                  <div className="h-8 w-8 animate-pulse rounded-full bg-muted" />
-                  <div className="flex-1 space-y-1.5">
-                    <div className="h-3.5 w-[45%] animate-pulse rounded bg-muted" />
-                    <div className="h-2.5 w-[30%] animate-pulse rounded bg-muted" />
+                  <Skeleton className="size-8 rounded-full motion-reduce:animate-none" />
+                  <div className="flex flex-1 flex-col gap-1.5">
+                    <Skeleton className="h-3.5 w-[45%] motion-reduce:animate-none" />
+                    <Skeleton className="h-2.5 w-[30%] motion-reduce:animate-none" />
                   </div>
                 </div>
               </div>
@@ -486,11 +484,14 @@ export function SearchSelect({
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-3">
                           {item.avatar && (
-                            <img
-                              src={item.avatar}
-                              alt={item.label}
-                              className="h-8 w-8 shrink-0 rounded-full border border-muted object-cover"
-                            />
+                            <>
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={item.avatar}
+                                alt={item.label}
+                                className="size-8 shrink-0 rounded-full border border-muted object-cover"
+                              />
+                            </>
                           )}
                           <div className="flex min-w-0 flex-col leading-tight">
                             <span className="truncate text-sm font-medium text-foreground">
@@ -504,7 +505,10 @@ export function SearchSelect({
                           </div>
                         </div>
                         {isSelected && (
-                          <Check className="ml-2 h-4 w-4 shrink-0 text-primary" />
+                          <Check
+                            className="ml-2 size-4 shrink-0 text-primary"
+                            aria-hidden="true"
+                          />
                         )}
                       </CommandItem>
                     );
@@ -518,4 +522,3 @@ export function SearchSelect({
     </Popover>
   );
 }
-

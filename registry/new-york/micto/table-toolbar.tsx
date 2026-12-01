@@ -2,7 +2,7 @@
 
 /**
  * @title Table Toolbar
- * @description A beautiful reactive grid toolbar that smoothly morphs filters into bulk action trays.
+ * @description A reactive grid toolbar that switches between search/filters and bulk action trays on row selection.
  * @categories react, component
  */
 import { X, SlidersHorizontal, RotateCcw } from "lucide-react";
@@ -18,20 +18,18 @@ import {
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
-// --- Types ---
-
 export interface ToolbarActionProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?:
-  | "default"
-  | "destructive"
-  | "outline"
-  | "secondary"
-  | "ghost"
-  | "link";
+    | "default"
+    | "destructive"
+    | "outline"
+    | "secondary"
+    | "ghost"
+    | "link";
   size?: "default" | "sm" | "lg" | "icon";
   icon?: LucideIcon;
   children?: React.ReactNode;
-  /** Automatically collapses children text labels to icon-only on mobile screens */
+  /** Collapses text label to icon-only on narrow screens */
   collapseOnMobile?: boolean;
 }
 
@@ -63,12 +61,6 @@ export interface TableToolbarProps {
   className?: string;
 }
 
-// --- Components ---
-
-/**
- * A consistent, unified action button tailored specifically for toolbars.
- * Features automated mobile responsive text collapsing out-of-the-box.
- */
 export const ToolbarAction = React.forwardRef<
   HTMLButtonElement,
   ToolbarActionProps
@@ -93,7 +85,7 @@ export const ToolbarAction = React.forwardRef<
         className={cn("gap-1.5 text-xs", className)}
         {...props}
       >
-        {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
+        {Icon && <Icon className="size-3.5 shrink-0" aria-hidden="true" />}
         {children && (
           <span
             className={cn(
@@ -110,10 +102,6 @@ export const ToolbarAction = React.forwardRef<
 );
 ToolbarAction.displayName = "ToolbarAction";
 
-/**
- * TableToolbar manages standard query states and transitions seamlessly
- * to multi-item bulk operations on checking row records.
- */
 export function TableToolbar({
   selectedCount = 0,
   onClearSelection,
@@ -129,7 +117,6 @@ export function TableToolbar({
 }: TableToolbarProps) {
   const isSelected = selectedCount > 0;
 
-  // Variant A: Smooth Inline Morphing row
   if (variant === "inline") {
     return (
       <div
@@ -138,10 +125,11 @@ export function TableToolbar({
           className,
         )}
       >
-        {/* Layer 1: Standard Search and Filters Row */}
         <div
+          aria-hidden={isSelected || undefined}
+          inert={isSelected || undefined}
           className={cn(
-            "flex w-full flex-wrap items-center justify-between gap-3 px-2 py-2.5 transition-all duration-300 ease-in-out sm:px-2 sm:py-2",
+            "flex w-full flex-wrap items-center justify-between gap-3 px-2 py-2.5 transition-[transform,opacity] duration-300 ease-in-out sm:px-2 sm:py-2",
             isSelected
               ? "pointer-events-none absolute inset-0 -translate-y-full overflow-hidden opacity-0"
               : "relative translate-y-0 opacity-100",
@@ -153,16 +141,17 @@ export function TableToolbar({
               <Popover>
                 <PopoverTrigger asChild>
                   <Button
+                    type="button"
                     variant="outline"
                     size="sm"
                     className="h-8 gap-1.5 text-xs"
                   >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <SlidersHorizontal className="size-3.5" aria-hidden="true" />
                     <span>Filters</span>
                     {activeFiltersCount > 0 && (
                       <Badge
                         variant="secondary"
-                        className="ml-1 rounded-sm px-1 font-normal"
+                        className="ml-1 rounded-sm px-1 font-normal tabular-nums"
                       >
                         {activeFiltersCount}
                       </Badge>
@@ -174,7 +163,7 @@ export function TableToolbar({
                   className="flex w-[300px] flex-col gap-4 p-4"
                 >
                   <div className="flex items-center justify-between">
-                    <div className="space-y-1.5">
+                    <div className="flex flex-col gap-1.5">
                       <h4 className="text-sm leading-none font-medium">
                         Filters
                       </h4>
@@ -187,12 +176,13 @@ export function TableToolbar({
                     {filters}
                     {onResetFilters && activeFiltersCount > 0 && (
                       <Button
+                        type="button"
                         variant="outline"
                         size="sm"
                         onClick={onResetFilters}
-                        className="w-full h-8 text-xs font-normal text-muted-foreground hover:text-destructive hover:border-destructive/30 mt-1"
+                        className="mt-1 h-8 w-full text-xs font-normal text-muted-foreground hover:border-destructive/30 hover:text-destructive"
                       >
-                        <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                        <RotateCcw className="mr-1.5 size-3.5" aria-hidden="true" />
                         Clear Filters ({activeFiltersCount})
                       </Button>
                     )}
@@ -209,10 +199,11 @@ export function TableToolbar({
           )}
         </div>
 
-        {/* Layer 2: Bulk Selection Action Trays */}
         <div
+          aria-hidden={!isSelected || undefined}
+          inert={!isSelected || undefined}
           className={cn(
-            "flex w-full flex-wrap items-center justify-between gap-3 border-l-2 border-primary bg-muted/50 px-3 py-2.5 transition-all duration-300 ease-in-out sm:px-4 sm:py-2",
+            "flex w-full flex-wrap items-center justify-between gap-3 border-l-2 border-primary bg-muted/50 px-3 py-2.5 transition-[transform,opacity] duration-300 ease-in-out sm:px-4 sm:py-2",
             isSelected
               ? "relative translate-y-0 opacity-100"
               : "pointer-events-none absolute inset-0 translate-y-full overflow-hidden opacity-0",
@@ -223,15 +214,18 @@ export function TableToolbar({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 shrink-0"
+                aria-label="Clear selection"
+                className="size-7 shrink-0"
                 onClick={onClearSelection}
                 type="button"
               >
-                <X className="h-4 w-4 text-muted-foreground" />
+                <X className="size-4 text-muted-foreground" aria-hidden="true" />
               </Button>
             )}
             <div className="flex shrink-0 items-center gap-1.5">
-              <Badge variant="secondary">{selectedCount}</Badge>
+              <Badge variant="secondary" className="tabular-nums">
+                {selectedCount}
+              </Badge>
               <span className="text-xs font-medium text-foreground">
                 selected
               </span>
@@ -246,10 +240,8 @@ export function TableToolbar({
     );
   }
 
-  // Variant B: Standard row with Floating Center Dock
   return (
     <>
-      {/* Standard base row */}
       <div
         className={cn(
           "flex w-full flex-col items-stretch justify-between gap-2.5 rounded-md bg-background p-1 sm:flex-row sm:items-center sm:gap-4",
@@ -262,16 +254,17 @@ export function TableToolbar({
             <Popover>
               <PopoverTrigger asChild>
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
                   className="h-8 gap-1.5 text-xs"
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <SlidersHorizontal className="size-3.5" aria-hidden="true" />
                   <span>Filters</span>
                   {activeFiltersCount > 0 && (
                     <Badge
                       variant="secondary"
-                      className="ml-1 rounded-sm px-1 font-normal"
+                      className="ml-1 rounded-sm px-1 font-normal tabular-nums"
                     >
                       {activeFiltersCount}
                     </Badge>
@@ -283,7 +276,7 @@ export function TableToolbar({
                 className="flex w-[300px] flex-col gap-4 p-4"
               >
                 <div className="flex items-center justify-between">
-                  <div className="space-y-1.5">
+                  <div className="flex flex-col gap-1.5">
                     <h4 className="text-sm leading-none font-medium">Filters</h4>
                     <p className="text-xs text-muted-foreground">
                       Filter list by the following attributes.
@@ -291,13 +284,11 @@ export function TableToolbar({
                   </div>
                   {activeFiltersCount > 0 && onResetFilters && (
                     <Button
+                      type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={
-                        // onResetFilters
-                        () => console.log("test")
-                      }
-                      className="h-auto p-0 text-xs font-normal text-muted-foreground hover:text-foreground shrink-0"
+                      onClick={onResetFilters}
+                      className="h-auto shrink-0 p-0 text-xs font-normal text-muted-foreground hover:text-foreground"
                     >
                       Reset
                     </Button>
@@ -318,32 +309,34 @@ export function TableToolbar({
         )}
       </div>
 
-      {/* Floating Action Console Dock */}
       <Card
+        aria-hidden={!isSelected || undefined}
+        inert={!isSelected || undefined}
         className={cn(
-          "fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center justify-center gap-2.5 border-none px-4 py-3 shadow-lg transition-all duration-300 ease-in-out",
+          "fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center justify-center gap-2.5 border border-border px-4 py-3 shadow-lg transition-[transform,opacity] duration-300 ease-in-out",
           isSelected
             ? "translate-y-0 scale-100 opacity-100"
             : "pointer-events-none translate-y-12 scale-95 opacity-0",
         )}
       >
-        {/* Statistics Block */}
         <div className="flex shrink-0 items-center gap-2">
           {onClearSelection && (
             <Button
               variant="ghost"
               size="icon"
-              className="h-6 w-6"
+              aria-label="Clear selection"
+              className="size-6"
               onClick={onClearSelection}
               type="button"
             >
-              <X className="h-3.5 w-3.5 text-muted-foreground" />
+              <X className="size-3.5 text-muted-foreground" aria-hidden="true" />
             </Button>
           )}
-          <Badge variant="default">{selectedCount}</Badge>
+          <Badge variant="default" className="tabular-nums">
+            {selectedCount}
+          </Badge>
           <span className="text-xs font-medium text-foreground">selected</span>
         </div>
-        {/* Action Trays */}
         <div className="flex shrink-0 flex-wrap items-center justify-center gap-2">
           {bulkActions}
         </div>

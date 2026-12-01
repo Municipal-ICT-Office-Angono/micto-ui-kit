@@ -44,7 +44,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 
 import { Calendar } from "@/components/ui/calendar";
-import { TabbedView } from "../micto/tabbed-view";
+import { TabbedView } from "@/components/micto/tabbed-view";
 
 const attendeeData = [
   { area: "angono", attendees: 186, fill: "var(--color-angono)" },

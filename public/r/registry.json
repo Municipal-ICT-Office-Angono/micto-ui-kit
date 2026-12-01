@@ -83,7 +83,7 @@
       "name": "micto/document-viewer",
       "type": "registry:component",
       "title": "DocumentViewer",
-      "description": "A feature-rich, responsive, and composable document viewing component system.",
+      "description": "A responsive, composable document viewing component system for PDFs and images.",
       "registryDependencies": [
         "button",
         "tooltip",
@@ -107,7 +107,7 @@
       "name": "micto/file-uploader",
       "type": "registry:component",
       "title": "File Uploader",
-      "description": "A beautiful drag-and-drop file uploader supporting local accumulation and async uploads.",
+      "description": "A drag-and-drop file uploader supporting local file queues and async remote uploads.",
       "registryDependencies": [
         "badge",
         "button"
@@ -128,7 +128,7 @@
       "name": "micto/permission-guard",
       "type": "registry:component",
       "title": "Permission Guard",
-      "description": "A premium RBAC and wildcard permission gating suite.",
+      "description": "Role-based access control and wildcard permission gating components.",
       "files": [
         {
           "path": "registry/new-york/micto/permission-guard.tsx",
@@ -145,11 +145,12 @@
       "name": "micto/search-select",
       "type": "registry:component",
       "title": "Search Select",
-      "description": "A beautiful searchable combobox supporting single/multi selection.",
+      "description": "A searchable combobox supporting single and multi-select modes with optional async search.",
       "registryDependencies": [
         "badge",
         "command",
-        "popover"
+        "popover",
+        "skeleton"
       ],
       "files": [
         {
@@ -167,7 +168,7 @@
       "name": "micto/server-pagination",
       "type": "registry:component",
       "title": "Server Pagination",
-      "description": "A universal pagination component tailored for standard React and Next.js.",
+      "description": "A framework-agnostic pagination component supporting state callbacks, standard links, and custom router links.",
       "registryDependencies": [
         "button"
       ],
@@ -187,7 +188,7 @@
       "name": "micto/table-toolbar",
       "type": "registry:component",
       "title": "Table Toolbar",
-      "description": "A beautiful reactive grid toolbar that smoothly morphs filters into bulk action trays.",
+      "description": "A reactive grid toolbar that switches between search/filters and bulk action trays on row selection.",
       "registryDependencies": [
         "badge",
         "button",
@@ -210,7 +211,7 @@
       "name": "inertia/inertia-pagination",
       "type": "registry:component",
       "title": "Inertia Pagination",
-      "description": "A high-performance pagination component optimized for Laravel and Inertia.js responses.",
+      "description": "A pagination component tailored for Laravel and Inertia.js paginator link payloads.",
       "registryDependencies": [
         "pagination"
       ],
@@ -276,7 +277,7 @@
       "name": "micto/daily-time-record",
       "type": "registry:component",
       "title": "Daily Time Record",
-      "description": "A highly-detailed visual log grid for employee attendance, featuring calculated stats, weekend/holiday highlighting, and interactive log adjustments.",
+      "description": "An employee attendance log grid with calculated totals, schedule slot columns, and adjustment filing.",
       "registryDependencies": [
         "card",
         "badge",
@@ -304,7 +305,7 @@
       "name": "micto/salary-grade-explorer",
       "type": "registry:component",
       "title": "Salary Grade Explorer",
-      "description": "A highly-detailed government salary grade matrix browser, payroll contribution simulator, and visual pay slip previewer.",
+      "description": "A government salary grade matrix browser, payroll contribution simulator, and itemized pay slip previewer.",
       "registryDependencies": [
         "card",
         "badge",
@@ -360,7 +361,7 @@
       "name": "micto/date-picker",
       "type": "registry:component",
       "title": "Date Picker",
-      "description": "A popover-based calendar date selection input field supporting formatted dates.",
+      "description": "A popover-based calendar date selection input field supporting single and range modes.",
       "registryDependencies": [
         "button",
         "calendar",
@@ -387,7 +388,7 @@
       "name": "hooks/inertia-permission-provider",
       "type": "registry:hook",
       "title": "Inertia Permission Provider",
-      "description": "A high-performance Inertia.js-integrated permission provider that automatically reads from usePage shared auth props.",
+      "description": "An Inertia.js permission provider that reads shared auth props from usePage().",
       "registryDependencies": [
         "https://micto-ui-kit.misangono.net/r/micto/permission-guard.json"
       ],
@@ -411,7 +412,7 @@
       "name": "micto/sample-card",
       "type": "registry:component",
       "title": "Sample Card",
-      "description": "A professional LGU component.",
+      "description": "A general-purpose card container with optional title, description, and body slot.",
       "files": [
         {
           "path": "registry/new-york/micto/sample-card.tsx",

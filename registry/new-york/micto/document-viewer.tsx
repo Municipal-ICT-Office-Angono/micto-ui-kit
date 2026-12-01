@@ -2,18 +2,39 @@
 
 /**
  * @title DocumentViewer
- * @description A feature-rich, responsive, and composable document viewing component system.
+ * @description A responsive, composable document viewing component system for PDFs and images.
  * @categories react, component, viewer
  */
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogClose } from "@/components/ui/dialog";
-import { ZoomIn, ZoomOut, RotateCw, Download, Printer, Maximize2, Minimize2, FileText, PanelRight, PanelLeft, X } from "lucide-react";
-
-// ─── Types & Context ──────────────────────────────────────────────────────────
+import {
+  Dialog,
+  DialogContent,
+  DialogTrigger,
+  DialogTitle,
+  DialogClose,
+} from "@/components/ui/dialog";
+import {
+  ZoomIn,
+  ZoomOut,
+  RotateCw,
+  Download,
+  Printer,
+  Maximize2,
+  Minimize2,
+  FileText,
+  PanelRight,
+  PanelLeft,
+  X,
+} from "lucide-react";
 
 export type DocumentType = "pdf" | "image" | "unsupported";
 
@@ -50,8 +71,6 @@ const DocumentViewerContext = React.createContext<DocumentViewerContextValue>({
   fileType: "pdf",
 });
 
-// ─── Root Provider / Wrapper ──────────────────────────────────────────────────
-
 export interface DocumentViewerProps extends React.HTMLAttributes<HTMLDivElement> {
   url: string;
   title?: string;
@@ -62,56 +81,104 @@ export interface DocumentViewerProps extends React.HTMLAttributes<HTMLDivElement
   onPrint?: () => void;
 }
 
-export const DocumentViewer = React.forwardRef<HTMLDivElement, DocumentViewerProps>(
-  ({ className, url, title, initialScale = 1, sidebarPosition = "right", isDialog = false, onDownload, onPrint, children, ...props }, ref) => {
+function detectFileType(url: string): DocumentType {
+  const lower = url.toLowerCase();
+  if (
+    lower.startsWith("data:application/pdf") ||
+    /\.pdf(\?|#|$)/i.test(lower)
+  ) {
+    return "pdf";
+  }
+  return "image";
+}
+
+export const DocumentViewer = React.forwardRef<
+  HTMLDivElement,
+  DocumentViewerProps
+>(
+  (
+    {
+      className,
+      url,
+      title,
+      initialScale = 1,
+      sidebarPosition = "right",
+      isDialog = false,
+      onDownload,
+      onPrint,
+      children,
+      ...props
+    },
+    ref,
+  ) => {
     const [scale, setScale] = React.useState(initialScale);
     const [rotation, setRotation] = React.useState(0);
     const [isFullscreen, setIsFullscreen] = React.useState(false);
     const [sidebarOpen, setSidebarOpen] = React.useState(!isDialog);
 
     React.useEffect(() => {
-      if (isFullscreen) {
-        const originalOverflow = document.body.style.overflow;
-        document.body.style.overflow = "hidden";
-        return () => {
-          document.body.style.overflow = originalOverflow;
-        };
-      }
-    }, [isFullscreen]);
+      if (!isFullscreen) return;
 
-    const fileType: DocumentType = React.useMemo(() => {
-      const lower = url.toLowerCase();
-      if (lower.endsWith(".pdf") || lower.includes("pdf")) return "pdf";
-      if (lower.match(/\.(jpeg|jpg|png|gif|webp)$/i)) return "image";
-      return "image"; // Default fallback for generic scanned previews
-    }, [url]);
+      const originalOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+
+      const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.key === "Escape" && !isDialog) {
+          setIsFullscreen(false);
+        }
+      };
+
+      window.addEventListener("keydown", handleKeyDown);
+      return () => {
+        document.body.style.overflow = originalOverflow;
+        window.removeEventListener("keydown", handleKeyDown);
+      };
+    }, [isFullscreen, isDialog]);
+
+    const fileType = React.useMemo(() => detectFileType(url), [url]);
+
+    const contextValue = React.useMemo(
+      () => ({
+        url,
+        title,
+        scale,
+        setScale,
+        rotation,
+        setRotation,
+        isFullscreen,
+        setIsFullscreen,
+        sidebarOpen,
+        setSidebarOpen,
+        sidebarPosition,
+        fileType,
+        isDialog,
+        onDownload,
+        onPrint,
+      }),
+      [
+        url,
+        title,
+        scale,
+        rotation,
+        isFullscreen,
+        sidebarOpen,
+        sidebarPosition,
+        fileType,
+        isDialog,
+        onDownload,
+        onPrint,
+      ],
+    );
 
     return (
-      <DocumentViewerContext.Provider
-        value={{
-          url,
-          title,
-          scale,
-          setScale,
-          rotation,
-          setRotation,
-          isFullscreen,
-          setIsFullscreen,
-          sidebarOpen,
-          setSidebarOpen,
-          sidebarPosition,
-          fileType,
-          isDialog,
-          onDownload,
-          onPrint,
-        }}
-      >
+      <DocumentViewerContext.Provider value={contextValue}>
         <div
           ref={ref}
           className={cn(
-            "relative flex flex-col rounded-xl border bg-background text-foreground shadow-sm overflow-hidden min-h-[500px]",
-            isFullscreen && "fixed inset-0 z-50 rounded-none border-0 h-screen w-screen",
-            className
+            "relative flex min-h-[500px] flex-col overflow-hidden rounded-xl border bg-background text-foreground shadow-sm",
+            isFullscreen &&
+              "fixed inset-0 z-50 h-screen w-screen overscroll-contain rounded-none border-0",
+            className,
           )}
           {...props}
         >
@@ -119,11 +186,9 @@ export const DocumentViewer = React.forwardRef<HTMLDivElement, DocumentViewerPro
         </div>
       </DocumentViewerContext.Provider>
     );
-  }
+  },
 );
 DocumentViewer.displayName = "DocumentViewer";
-
-// ─── Toolbar Header ───────────────────────────────────────────────────────────
 
 export interface DocumentViewerToolbarProps extends React.HTMLAttributes<HTMLDivElement> {
   showZoom?: boolean;
@@ -133,8 +198,22 @@ export interface DocumentViewerToolbarProps extends React.HTMLAttributes<HTMLDiv
   actions?: React.ReactNode;
 }
 
-export const DocumentViewerToolbar = React.forwardRef<HTMLDivElement, DocumentViewerToolbarProps>(
-  ({ className, showZoom = true, showRotate = true, showFullscreen, showSidebarToggle = true, actions, ...props }, ref) => {
+export const DocumentViewerToolbar = React.forwardRef<
+  HTMLDivElement,
+  DocumentViewerToolbarProps
+>(
+  (
+    {
+      className,
+      showZoom = true,
+      showRotate = true,
+      showFullscreen,
+      showSidebarToggle = true,
+      actions,
+      ...props
+    },
+    ref,
+  ) => {
     const {
       title,
       scale,
@@ -142,6 +221,7 @@ export const DocumentViewerToolbar = React.forwardRef<HTMLDivElement, DocumentVi
       setRotation,
       isFullscreen,
       setIsFullscreen,
+      sidebarOpen,
       setSidebarOpen,
       sidebarPosition,
       fileType,
@@ -158,54 +238,76 @@ export const DocumentViewerToolbar = React.forwardRef<HTMLDivElement, DocumentVi
     const effectiveShowFullscreen = showFullscreen ?? !isDialog;
 
     return (
-      <div
-        ref={ref}
-        className={cn(
-          "flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-4 py-2.5 select-none",
-          className
-        )}
-        {...props}
-      >
-        {/* Left: Title & Sidebar Toggle */}
-        <div className="flex items-center gap-3">
-          {showSidebarToggle && (
-            <TooltipProvider>
+      <TooltipProvider>
+        <div
+          ref={ref}
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-4 py-2.5 select-none",
+            className,
+          )}
+          {...props}
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            {showSidebarToggle && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
+                    type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 px-0 text-muted-foreground hover:text-foreground"
+                    aria-label="Toggle info panel"
+                    aria-expanded={sidebarOpen}
+                    className="size-8 px-0 text-muted-foreground hover:text-foreground"
                     onClick={() => setSidebarOpen((open) => !open)}
                   >
-                    {sidebarPosition === "left" ? <PanelLeft className="size-4" /> : <PanelRight className="size-4" />}
+                    {sidebarPosition === "left" ? (
+                      <PanelLeft className="size-4" aria-hidden="true" />
+                    ) : (
+                      <PanelRight className="size-4" aria-hidden="true" />
+                    )}
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">Toggle Info Panel</TooltipContent>
               </Tooltip>
-            </TooltipProvider>
-          )}
+            )}
 
-          <div className="flex items-center gap-2">
-            <FileText className="size-4.5 text-primary shrink-0" />
-            <span className="text-xs font-bold truncate max-w-[200px] sm:max-w-xs">{title}</span>
-            <Badge variant="secondary" className="text-[10px] font-mono font-medium px-1.5 py-0.2">
-              {fileType.toUpperCase()}
-            </Badge>
+            <div className="flex min-w-0 items-center gap-2">
+              <FileText
+                className="size-4.5 shrink-0 text-primary"
+                aria-hidden="true"
+              />
+              {title && (
+                <span className="max-w-[200px] truncate text-xs font-bold sm:max-w-xs">
+                  {title}
+                </span>
+              )}
+              <Badge
+                variant="secondary"
+                className="px-1.5 py-0.5 font-mono text-[10px] font-medium"
+              >
+                {fileType.toUpperCase()}
+              </Badge>
+            </div>
           </div>
-        </div>
 
-        {/* Center/Right: Viewing Controls */}
-        <div className="flex items-center gap-1.5">
-          {actions && <div className="flex items-center gap-1.5 mr-2">{actions}</div>}
+          <div className="flex items-center gap-1.5">
+            {actions && (
+              <div className="mr-2 flex items-center gap-1.5">{actions}</div>
+            )}
 
-          {showZoom && fileType === "image" && (
-            <div className="flex items-center bg-background rounded-md border border-border/60 p-0.5 shadow-xs">
-              <TooltipProvider>
+            {showZoom && fileType === "image" && (
+              <div className="flex items-center rounded-md border border-border/60 bg-background p-0.5 shadow-xs">
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Button variant="ghost" size="sm" className="h-7 w-7 px-0" onClick={handleZoomOut}>
-                      <ZoomOut className="size-3.5" />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Zoom out"
+                      className="size-7 px-0"
+                      onClick={handleZoomOut}
+                    >
+                      <ZoomOut className="size-3.5" aria-hidden="true" />
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom">Zoom Out</TooltipContent>
@@ -213,7 +315,14 @@ export const DocumentViewerToolbar = React.forwardRef<HTMLDivElement, DocumentVi
 
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Button variant="ghost" size="sm" className="h-7 px-2 font-mono text-[11px]" onClick={handleResetZoom}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Reset zoom (${Math.round(scale * 100)}%)`}
+                      className="h-7 px-2 font-mono text-[11px] tabular-nums"
+                      onClick={handleResetZoom}
+                    >
                       {Math.round(scale * 100)}%
                     </Button>
                   </TooltipTrigger>
@@ -222,172 +331,220 @@ export const DocumentViewerToolbar = React.forwardRef<HTMLDivElement, DocumentVi
 
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Button variant="ghost" size="sm" className="h-7 w-7 px-0" onClick={handleZoomIn}>
-                      <ZoomIn className="size-3.5" />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Zoom in"
+                      className="size-7 px-0"
+                      onClick={handleZoomIn}
+                    >
+                      <ZoomIn className="size-3.5" aria-hidden="true" />
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom">Zoom In</TooltipContent>
                 </Tooltip>
-              </TooltipProvider>
-            </div>
-          )}
+              </div>
+            )}
 
-          {showRotate && fileType === "image" && (
-            <TooltipProvider>
+            {showRotate && fileType === "image" && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-8 w-8 px-0" onClick={handleRotateCw}>
-                    <RotateCw className="size-3.5" />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label="Rotate 90 degrees"
+                    className="size-8 px-0"
+                    onClick={handleRotateCw}
+                  >
+                    <RotateCw className="size-3.5" aria-hidden="true" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">Rotate 90°</TooltipContent>
               </Tooltip>
-            </TooltipProvider>
-          )}
+            )}
 
-          {onDownload && (
-            <TooltipProvider>
+            {onDownload && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-8 w-8 px-0" onClick={onDownload}>
-                    <Download className="size-3.5" />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label="Download file"
+                    className="size-8 px-0"
+                    onClick={onDownload}
+                  >
+                    <Download className="size-3.5" aria-hidden="true" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">Download File</TooltipContent>
               </Tooltip>
-            </TooltipProvider>
-          )}
+            )}
 
-          {onPrint && (
-            <TooltipProvider>
+            {onPrint && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-8 w-8 px-0" onClick={onPrint}>
-                    <Printer className="size-3.5" />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label="Print document"
+                    className="size-8 px-0"
+                    onClick={onPrint}
+                  >
+                    <Printer className="size-3.5" aria-hidden="true" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">Print Document</TooltipContent>
               </Tooltip>
-            </TooltipProvider>
-          )}
+            )}
 
-          {effectiveShowFullscreen && (
-            <TooltipProvider>
+            {effectiveShowFullscreen && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
+                    type="button"
                     variant="outline"
                     size="sm"
-                    className="h-8 w-8 px-0"
+                    aria-label={
+                      isFullscreen ? "Exit fullscreen" : "Enter fullscreen"
+                    }
+                    className="size-8 px-0"
                     onClick={() => setIsFullscreen((f) => !f)}
                   >
-                    {isFullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+                    {isFullscreen ? (
+                      <Minimize2 className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <Maximize2 className="size-3.5" aria-hidden="true" />
+                    )}
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom">{isFullscreen ? "Exit Fullscreen" : "Fullscreen"}</TooltipContent>
+                <TooltipContent side="bottom">
+                  {isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
+                </TooltipContent>
               </Tooltip>
-            </TooltipProvider>
-          )}
+            )}
 
-          {isDialog && (
-            <TooltipProvider>
+            {isDialog && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <DialogClose asChild>
-                    <Button variant="ghost" size="sm" className="h-8 w-8 px-0 text-muted-foreground hover:text-foreground ml-1">
-                      <X className="size-4" />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="ml-1 size-8 px-0 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="size-4" aria-hidden="true" />
                       <span className="sr-only">Close</span>
                     </Button>
                   </DialogClose>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">Close Viewer</TooltipContent>
               </Tooltip>
-            </TooltipProvider>
-          )}
+            )}
+          </div>
         </div>
-      </div>
+      </TooltipProvider>
     );
-  }
+  },
 );
 DocumentViewerToolbar.displayName = "DocumentViewerToolbar";
 
-// ─── Canvas / Viewport Area ───────────────────────────────────────────────────
+export const DocumentViewerCanvas = React.forwardRef<
+  HTMLDivElement,
+  React.HTMLAttributes<HTMLDivElement>
+>(({ className, ...props }, ref) => {
+  const { url, title, scale, rotation, fileType } = React.useContext(
+    DocumentViewerContext,
+  );
 
-export const DocumentViewerCanvas = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => {
-    const { url, scale, rotation, fileType } = React.useContext(DocumentViewerContext);
-
-    return (
-      <div
-        ref={ref}
-        className={cn(
-          "relative flex flex-1 items-center justify-center bg-muted/10 overflow-auto p-6 min-h-[400px]",
-          className
-        )}
-        {...props}
-      >
-        {fileType === "pdf" ? (
-          <object
-            data={url}
-            type="application/pdf"
-            className="w-full h-full min-h-[500px] rounded-lg shadow-sm border border-border/40"
-          >
-            <div className="flex flex-col items-center justify-center p-6 text-center h-[500px] bg-muted/20 rounded-lg border border-dashed border-border/60">
-              <FileText className="size-8 text-muted-foreground mb-2" />
-              <p className="text-sm text-muted-foreground font-medium mb-1">PDF Preview Fallback</p>
-              <a href={url} target="_blank" rel="noreferrer" className="text-xs text-primary underline hover:text-primary/80">
-                Open Document Directly
-              </a>
-            </div>
-          </object>
-        ) : (
-          <div className="relative transition-transform duration-300 ease-out flex items-center justify-center" style={{ transform: `scale(${scale})` }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={url}
-              alt="Document Preview"
-              style={{ transform: `rotate(${rotation}deg)` }}
-              className="max-w-full max-h-[70vh] object-contain rounded-lg shadow-md border border-border/40 transition-transform duration-300 ease-out bg-background"
+  return (
+    <div
+      ref={ref}
+      className={cn(
+        "relative flex min-h-[400px] flex-1 items-center justify-center overflow-auto bg-muted/10 p-6",
+        className,
+      )}
+      {...props}
+    >
+      {fileType === "pdf" ? (
+        <object
+          data={url}
+          type="application/pdf"
+          className="h-full min-h-[500px] w-full rounded-lg border border-border/40 shadow-sm"
+        >
+          <div className="flex h-[500px] flex-col items-center justify-center rounded-lg border border-dashed border-border/60 bg-muted/20 p-6 text-center">
+            <FileText
+              className="mb-2 size-8 text-muted-foreground"
+              aria-hidden="true"
             />
+            <p className="mb-1 text-sm font-medium text-muted-foreground">
+              PDF Preview Fallback
+            </p>
+            <a
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs text-primary underline hover:text-primary/80"
+            >
+              Open Document Directly
+            </a>
           </div>
-        )}
-      </div>
-    );
-  }
-);
+        </object>
+      ) : (
+        <div
+          className="relative flex items-center justify-center transition-transform duration-300 ease-out"
+          style={{ transform: `scale(${scale})` }}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={url}
+            alt={title ? `${title} preview` : "Document preview"}
+            style={{ transform: `rotate(${rotation}deg)` }}
+            className="max-h-[70vh] max-w-full rounded-lg border border-border/40 bg-background object-contain shadow-md transition-transform duration-300 ease-out"
+          />
+        </div>
+      )}
+    </div>
+  );
+});
 DocumentViewerCanvas.displayName = "DocumentViewerCanvas";
-
-// ─── Sidebar Metadata Pane ────────────────────────────────────────────────────
 
 export interface DocumentViewerSidebarProps extends React.HTMLAttributes<HTMLDivElement> {
   width?: string;
 }
 
-export const DocumentViewerSidebar = React.forwardRef<HTMLDivElement, DocumentViewerSidebarProps>(
-  ({ className, width = "w-80", children, ...props }, ref) => {
-    const { sidebarOpen, sidebarPosition } = React.useContext(DocumentViewerContext);
+export const DocumentViewerSidebar = React.forwardRef<
+  HTMLDivElement,
+  DocumentViewerSidebarProps
+>(({ className, width = "w-80", children, ...props }, ref) => {
+  const { sidebarOpen, sidebarPosition } = React.useContext(
+    DocumentViewerContext,
+  );
 
-    if (!sidebarOpen) return null;
+  if (!sidebarOpen) return null;
 
-    return (
-      <div
-        ref={ref}
-        className={cn(
-          "flex flex-col border-border/60 bg-background/95 backdrop-blur-xs p-6 overflow-y-auto shrink-0 transition-all duration-300 ease-in-out shadow-xs md:h-full md:max-h-full min-h-0",
-          sidebarPosition === "left" ? "border-r order-first" : "border-l order-last",
-          width,
-          className
-        )}
-        {...props}
-      >
-        {children}
-      </div>
-    );
-  }
-);
+  return (
+    <div
+      ref={ref}
+      className={cn(
+        "flex min-h-0 shrink-0 flex-col overflow-y-auto border-border/60 bg-background p-6 shadow-xs transition-[width,opacity] duration-200 ease-in-out md:h-full md:max-h-full",
+        sidebarPosition === "left"
+          ? "order-first border-r"
+          : "order-last border-l",
+        width,
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </div>
+  );
+});
 DocumentViewerSidebar.displayName = "DocumentViewerSidebar";
-
-// ─── Modal / Dialog Lightbox Wrapper ──────────────────────────────────────────
 
 export interface DocumentViewerDialogProps {
   trigger: React.ReactNode;
@@ -396,13 +553,28 @@ export interface DocumentViewerDialogProps {
   children: React.ReactNode;
 }
 
-export function DocumentViewerDialog({ trigger, url, title, children }: DocumentViewerDialogProps) {
+export function DocumentViewerDialog({
+  trigger,
+  url,
+  title,
+  children,
+}: DocumentViewerDialogProps) {
   return (
     <Dialog>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent showCloseButton={false} className="max-w-[92vw] sm:max-w-[92vw] w-[1400px]! h-[92vh] p-0 overflow-hidden flex flex-col rounded-xl border-border/60 shadow-xl bg-background">
-        <DialogTitle className="sr-only">{title ?? "Document Viewer Modal"}</DialogTitle>
-        <DocumentViewer url={url} title={title} isDialog className="border-0 shadow-none h-full rounded-none">
+      <DialogContent
+        showCloseButton={false}
+        className="flex h-[92vh] w-[1400px]! max-w-[92vw] flex-col overflow-hidden rounded-xl border-border/60 bg-background p-0 shadow-xl sm:max-w-[92vw]"
+      >
+        <DialogTitle className="sr-only">
+          {title ?? "Document Viewer Modal"}
+        </DialogTitle>
+        <DocumentViewer
+          url={url}
+          title={title}
+          isDialog
+          className="h-full rounded-none border-0 shadow-none"
+        >
           {children}
         </DocumentViewer>
       </DialogContent>

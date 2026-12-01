@@ -7,8 +7,8 @@ import {
   selectionColumn,
   indexColumn,
   rowActionsColumn,
+  type CellContext,
 } from "@/components/micto/data-table";
-import type { CellContext } from "@tanstack/react-table";
 import { ToolbarAction } from "@/components/micto/table-toolbar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

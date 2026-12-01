@@ -6,22 +6,35 @@
  * @categories react, component, table
  */
 import {
+  columnFilteringFeature,
+  columnSizingFeature,
+  columnVisibilityFeature,
+  createColumnHelper as tanstackCreateColumnHelper,
+  createFilteredRowModel,
+  createPaginatedRowModel,
+  createSortedRowModel,
+  filterFns,
   flexRender,
-  getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-  useReactTable,
+  globalFilteringFeature,
+  rowPaginationFeature,
+  rowSelectionFeature,
+  rowSortingFeature,
+  sortFns,
+  tableFeatures,
+  useTable,
 } from "@tanstack/react-table";
-import type { Table, VisibilityState } from "@tanstack/react-table";
 import type {
-  ColumnDef,
+  CellContext as TanStackCellContext,
+  ColumnDef as TanStackColumnDef,
   ColumnFiltersState,
+  ColumnVisibilityState,
   OnChangeFn,
   PaginationState,
-  Row,
+  Row as TanStackRow,
+  RowData,
   RowSelectionState,
   SortingState,
+  Table as TanStackTable,
 } from "@tanstack/react-table";
 import {
   Archive,
@@ -93,8 +106,44 @@ function isSelectionEqual<T>(a: T[], b: T[]) {
   return true;
 }
 
-export { createColumnHelper } from "@tanstack/react-table";
-export type { ColumnDef, PaginationState, Row, SortingState, VisibilityState };
+export const dataTableFeatures = tableFeatures({
+  columnFilteringFeature,
+  columnSizingFeature,
+  columnVisibilityFeature,
+  globalFilteringFeature,
+  rowPaginationFeature,
+  rowSelectionFeature,
+  rowSortingFeature,
+  filteredRowModel: createFilteredRowModel(),
+  sortedRowModel: createSortedRowModel(),
+  paginatedRowModel: createPaginatedRowModel(),
+  filterFns,
+  sortFns,
+});
+
+export type DataTableFeatures = typeof dataTableFeatures;
+export type VisibilityState = ColumnVisibilityState;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type ColumnDef<TData extends RowData, TValue = any> = TanStackColumnDef<
+  DataTableFeatures,
+  TData,
+  TValue
+>;
+export type Row<TData extends RowData> = TanStackRow<DataTableFeatures, TData>;
+export type Table<TData extends RowData> = TanStackTable<
+  DataTableFeatures,
+  TData
+>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type CellContext<TData extends RowData, TValue = any> =
+  TanStackCellContext<DataTableFeatures, TData, TValue>;
+
+export function createColumnHelper<TData extends RowData>() {
+  return tanstackCreateColumnHelper<DataTableFeatures, TData>();
+}
+
+export type { ColumnVisibilityState, PaginationState, RowData, SortingState };
 
 export interface RowAction<TData> {
   label: string;
@@ -116,7 +165,7 @@ export interface DataTableToolbarProps<TData> {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export interface DataTableProps<TData, TValue = any> {
+export interface DataTableProps<TData extends RowData, TValue = any> {
   // Core
   data: TData[];
   columns: ColumnDef<TData, TValue>[];
@@ -215,7 +264,7 @@ export interface DataTableProps<TData, TValue = any> {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export interface UseDataTableOptions<TData, TValue = any> {
+export interface UseDataTableOptions<TData extends RowData, TValue = any> {
   data: TData[];
   columns: ColumnDef<TData, TValue>[];
   tableId?: string;
@@ -237,36 +286,74 @@ export interface UseDataTableOptions<TData, TValue = any> {
 }
 
 const visibilitySchema = z.record(z.string(), z.boolean());
+const EMPTY_VISIBILITY: ColumnVisibilityState = {};
+const visibilitySubscribers = new Map<string, Set<() => void>>();
+const visibilityCache = new Map<string, ColumnVisibilityState>();
 
-function loadVisibility(tableId: string): VisibilityState {
+function loadVisibility(tableId: string): ColumnVisibilityState {
+  if (typeof window === "undefined") {
+    return EMPTY_VISIBILITY;
+  }
+
+  const cached = visibilityCache.get(tableId);
+  if (cached) {
+    return cached;
+  }
+
   try {
-    const raw = localStorage.getItem(`micto-dt-visibility-${tableId}`);
+    const raw = window.localStorage.getItem(`micto-dt-visibility-${tableId}`);
 
     if (!raw) {
-      return {};
+      visibilityCache.set(tableId, EMPTY_VISIBILITY);
+      return EMPTY_VISIBILITY;
     }
 
     const parsed = JSON.parse(raw);
     const result = visibilitySchema.safeParse(parsed);
+    const resolved = result.success ? result.data : EMPTY_VISIBILITY;
+    visibilityCache.set(tableId, resolved);
 
-    return result.success ? result.data : {};
+    return resolved;
   } catch {
-    return {};
+    return EMPTY_VISIBILITY;
   }
 }
 
-function saveVisibility(tableId: string, state: VisibilityState) {
-  try {
-    localStorage.setItem(
-      `micto-dt-visibility-${tableId}`,
-      JSON.stringify(state),
-    );
-  } catch {
-    // Ignore storage errors (e.g. private browsing, quota exceeded)
+function saveVisibility(tableId: string, state: ColumnVisibilityState) {
+  visibilityCache.set(tableId, state);
+
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(
+        `micto-dt-visibility-${tableId}`,
+        JSON.stringify(state),
+      );
+    } catch {
+      // Ignore storage errors (e.g. private browsing, quota exceeded)
+    }
   }
+
+  visibilitySubscribers.get(tableId)?.forEach((listener) => listener());
 }
 
-export function useDataTable<TData>({
+function subscribeVisibility(tableId: string | undefined, listener: () => void) {
+  if (!tableId) {
+    return () => {};
+  }
+
+  let listeners = visibilitySubscribers.get(tableId);
+  if (!listeners) {
+    listeners = new Set();
+    visibilitySubscribers.set(tableId, listeners);
+  }
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function useDataTable<TData extends RowData>({
   data,
   columns,
   tableId,
@@ -301,69 +388,97 @@ export function useDataTable<TData>({
   // it, like header click handlers) would get a new identity on every
   // single sort toggle.
   const sortingStateRef = React.useRef(sortingState);
-  sortingStateRef.current = sortingState;
+  React.useEffect(() => {
+    sortingStateRef.current = sortingState;
+  }, [sortingState]);
 
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>(
     [],
   );
   const [globalFilter, setGlobalFilter] = React.useState(initialSearch);
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
-  const [pagination, setPagination] = React.useState<PaginationState>({
-    pageIndex: 0,
-    pageSize,
+  const [paginationState, setPaginationState] = React.useState<{
+    propPageSize: number;
+    value: PaginationState;
+  }>({
+    propPageSize: pageSize,
+    value: { pageIndex: 0, pageSize },
   });
 
-  // Keep pageSize in sync if the prop changes after mount (e.g. loaded
-  // from user settings asynchronously). Resets to page 0 to avoid landing
-  // on an out-of-range page.
-  const prevPageSizeRef = React.useRef(pageSize);
-  React.useEffect(() => {
-    if (prevPageSizeRef.current !== pageSize) {
-      prevPageSizeRef.current = pageSize;
-      setPagination(() => ({ pageIndex: 0, pageSize }));
-    }
-  }, [pageSize]);
-
-  // Reset to page 1 whenever the client-side filtered result set changes.
-  // Without this, typing a search that narrows the data can strand you on
-  // a page index that no longer has any rows (TanStack doesn't auto-clamp
-  // pageIndex when the filtered row count shrinks). Skipped in manual-
-  // filtering mode (server search) — there, DataTable's handleSearch
-  // drives the parent's onPageChange instead, since the parent owns
-  // `currentPage`.
-  const isFirstFilterRender = React.useRef(true);
-  React.useEffect(() => {
-    if (isFirstFilterRender.current) {
-      isFirstFilterRender.current = false;
-      return;
-    }
-    if (resetPageOnFilterChange && !manualFiltering) {
-      setPagination((p) => ({ ...p, pageIndex: 0 }));
-    }
-  }, [globalFilter, manualFiltering, resetPageOnFilterChange]);
-
-  const persistedVisibility = React.useMemo(
-    () => (tableId ? loadVisibility(tableId) : {}),
-    [tableId],
+  const pagination = React.useMemo(
+    () =>
+      paginationState.propPageSize === pageSize
+        ? paginationState.value
+        : { pageIndex: 0, pageSize },
+    [paginationState, pageSize],
   );
 
-  const [columnVisibility, setColumnVisibility] =
-    React.useState<VisibilityState>({
+  const setPagination: OnChangeFn<PaginationState> = React.useCallback(
+    (updater) => {
+      setPaginationState((prev) => {
+        const current =
+          prev.propPageSize === pageSize
+            ? prev.value
+            : { pageIndex: 0, pageSize };
+        const next = typeof updater === "function" ? updater(current) : updater;
+        return { propPageSize: pageSize, value: next };
+      });
+    },
+    [pageSize],
+  );
+
+  const handleGlobalFilterChange = React.useCallback(
+    (updater: string | ((prev: string) => string)) => {
+      setGlobalFilter(updater);
+      if (resetPageOnFilterChange && !manualFiltering) {
+        setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
+      }
+    },
+    [manualFiltering, resetPageOnFilterChange, setPagination],
+  );
+
+  const persistedVisibility = React.useSyncExternalStore(
+    React.useCallback(
+      (listener) => subscribeVisibility(tableId, listener),
+      [tableId],
+    ),
+    () => (tableId ? loadVisibility(tableId) : EMPTY_VISIBILITY),
+    () => EMPTY_VISIBILITY,
+  );
+
+  const [unpersistedVisibility, setUnpersistedVisibility] =
+    React.useState<ColumnVisibilityState>(() => ({
       ...initialColumnVisibility,
-      ...persistedVisibility,
-    });
+    }));
 
-  // Persist visibility changes
-  React.useEffect(() => {
-    if (tableId) {
-      saveVisibility(tableId, columnVisibility);
-    }
-  }, [tableId, columnVisibility]);
+  const columnVisibility = React.useMemo(
+    () =>
+      tableId
+        ? { ...initialColumnVisibility, ...persistedVisibility }
+        : unpersistedVisibility,
+    [initialColumnVisibility, persistedVisibility, tableId, unpersistedVisibility],
+  );
 
-  // Sync search input with parent prop
+  const columnVisibilityRef = React.useRef(columnVisibility);
   React.useEffect(() => {
-    setGlobalFilter(initialSearch || "");
-  }, [initialSearch]);
+    columnVisibilityRef.current = columnVisibility;
+  }, [columnVisibility]);
+
+  const handleColumnVisibilityChange: OnChangeFn<ColumnVisibilityState> =
+    React.useCallback(
+      (updater) => {
+        const next =
+          typeof updater === "function"
+            ? updater(columnVisibilityRef.current)
+            : updater;
+        if (tableId) {
+          saveVisibility(tableId, next);
+        } else {
+          setUnpersistedVisibility(next);
+        }
+      },
+      [tableId],
+    );
 
   const handleSortingChange: OnChangeFn<SortingState> = React.useCallback(
     (updater) => {
@@ -381,7 +496,8 @@ export function useDataTable<TData>({
     [controlledOnSortingChange, isSortControlled],
   );
 
-  const table = useReactTable({
+  const table = useTable({
+    features: dataTableFeatures,
     data,
     columns,
     state: {
@@ -403,14 +519,10 @@ export function useDataTable<TData>({
     enableRowSelection,
     onSortingChange: handleSortingChange,
     onColumnFiltersChange: setColumnFilters,
-    onGlobalFilterChange: setGlobalFilter,
+    onGlobalFilterChange: handleGlobalFilterChange,
     onRowSelectionChange: setRowSelection,
-    onColumnVisibilityChange: setColumnVisibility,
+    onColumnVisibilityChange: handleColumnVisibilityChange,
     onPaginationChange: setPagination,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
   });
 
   const selectedRowModel = table.getSelectedRowModel().rows;
@@ -424,7 +536,7 @@ export function useDataTable<TData>({
     sorting: sortingState,
     setSorting: handleSortingChange,
     globalFilter,
-    setGlobalFilter,
+    setGlobalFilter: handleGlobalFilterChange,
     pagination,
     rowSelection,
     selectedRows,
@@ -434,7 +546,10 @@ export function useDataTable<TData>({
 
 // Column Factories
 
-export function selectionColumn<TData>(): ColumnDef<TData, unknown> {
+export function selectionColumn<TData extends RowData>(): ColumnDef<
+  TData,
+  unknown
+> {
   return {
     id: "__select__",
     size: 40,
@@ -471,7 +586,7 @@ export function selectionColumn<TData>(): ColumnDef<TData, unknown> {
   };
 }
 
-export function indexColumn<TData>(options?: {
+export function indexColumn<TData extends RowData>(options?: {
   header?: string;
 }): ColumnDef<TData, unknown> {
   return {
@@ -490,7 +605,7 @@ export function indexColumn<TData>(options?: {
   };
 }
 
-export function rowActionsColumn<TData>(options: {
+export function rowActionsColumn<TData extends RowData>(options: {
   header?: string;
   menuLabel?: string;
   actions: (row: TData) => RowAction<TData>[];
@@ -512,13 +627,14 @@ export function rowActionsColumn<TData>(options: {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
+              type="button"
               variant="ghost"
               size="icon"
-              className="h-7 w-7 data-[state=open]:bg-muted"
+              aria-label={options?.menuLabel ?? "Open row actions menu"}
+              className="size-7 data-[state=open]:bg-muted"
               onClick={(e) => e.stopPropagation()}
             >
-              <MoreHorizontal className="h-4 w-4" />
-              <span className="sr-only">Open menu</span>
+              <MoreHorizontal className="size-4" aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-46">
@@ -613,11 +729,14 @@ function SortIcon({
 }) {
   const icon =
     sorted === "asc" ? (
-      <ArrowUp className="h-3.5 w-3.5 text-foreground" />
+      <ArrowUp className="size-3.5 text-foreground" aria-hidden="true" />
     ) : sorted === "desc" ? (
-      <ArrowDown className="h-3.5 w-3.5 text-foreground" />
+      <ArrowDown className="size-3.5 text-foreground" aria-hidden="true" />
     ) : (
-      <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground/50" />
+      <ArrowUpDown
+        className="size-3.5 text-muted-foreground/50"
+        aria-hidden="true"
+      />
     );
 
   if (showMultiSortIndex && sorted && sortIndex != null && sortIndex >= 0) {
@@ -637,8 +756,8 @@ function SortIcon({
 function DefaultEmptyState() {
   return (
     <div className="flex flex-col items-center justify-center gap-2 py-14 text-center">
-      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted">
-        <Search className="h-5 w-5 text-muted-foreground" />
+      <div className="flex size-10 items-center justify-center rounded-full bg-muted">
+        <Search className="size-5 text-muted-foreground" aria-hidden="true" />
       </div>
       <p className="text-sm font-medium text-foreground">No results found</p>
       <p className="text-xs text-muted-foreground">
@@ -651,7 +770,7 @@ function DefaultEmptyState() {
 // DataTable Component
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function DataTable<TData, TValue = any>({
+export function DataTable<TData extends RowData, TValue = any>({
   data,
   columns,
   tableId,
@@ -833,9 +952,13 @@ export function DataTable<TData, TValue = any>({
   // Search input node (shared between toolbar and standalone)
   const searchNode = enableSearch ? (
     <div className="relative flex w-full shrink-0 items-center sm:w-auto">
-      <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
+      <Search
+        className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
+        aria-hidden="true"
+      />
       <Input
         placeholder={searchPlaceholder}
+        aria-label={searchPlaceholder}
         value={globalFilter}
         onChange={(e) => handleSearch(e.target.value)}
         className="h-8 w-full pl-8 text-xs focus-visible:ring-1 sm:w-64"
@@ -843,10 +966,11 @@ export function DataTable<TData, TValue = any>({
       {globalFilter && (
         <button
           type="button"
+          aria-label="Clear search"
           onClick={() => handleSearch("")}
-          className="absolute right-2 text-muted-foreground hover:text-foreground"
+          className="absolute right-2 rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden"
         >
-          <X className="h-3 w-3" />
+          <X className="size-3" aria-hidden="true" />
         </button>
       )}
     </div>
@@ -856,8 +980,8 @@ export function DataTable<TData, TValue = any>({
   const columnToggleNode = enableColumnVisibility ? (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className="h-8 gap-1.5">
-          <SlidersHorizontal className="h-3.5 w-3.5" />
+        <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5">
+          <SlidersHorizontal className="size-3.5" aria-hidden="true" />
           <span className="hidden text-xs sm:inline">Columns</span>
         </Button>
       </DropdownMenuTrigger>
@@ -889,24 +1013,25 @@ export function DataTable<TData, TValue = any>({
   // Trashed toggle node
   const trashedToggleNode = enableTrashed ? (
     <Button
+      type="button"
       variant={isTrashed ? "default" : "outline"}
       size="sm"
       className={cn(
-        "h-8 gap-1.5 text-xs transition-all",
+        "h-8 gap-1.5 text-xs transition-colors",
         isTrashed &&
-        "border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive",
+          "border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive",
       )}
       onClick={handleTrashedToggle}
     >
       {isTrashed ? (
         <>
-          <ArchiveRestore className="h-3.5 w-3.5" />
+          <ArchiveRestore className="size-3.5" aria-hidden="true" />
           <span className="hidden sm:inline">{trashedActiveLabel}</span>
-          <X className="ml-0.5 h-3 w-3 opacity-60" />
+          <X className="ml-0.5 size-3 opacity-60" aria-hidden="true" />
         </>
       ) : (
         <>
-          <Archive className="h-3.5 w-3.5" />
+          <Archive className="size-3.5" aria-hidden="true" />
           <span className="hidden sm:inline">{trashedLabel}</span>
         </>
       )}
@@ -1117,7 +1242,7 @@ export function DataTable<TData, TValue = any>({
       {showPagination && (
         <div className="flex flex-col items-center justify-between gap-3 px-1 sm:flex-row">
           {/* Count label */}
-          <p className="shrink-0 text-xs text-muted-foreground">
+          <p className="shrink-0 text-xs text-muted-foreground tabular-nums">
             {totalCount != null
               ? `Showing ${visibleRows.length} of ${totalCount} result${totalCount !== 1 ? "s" : ""}`
               : !isServerPagination

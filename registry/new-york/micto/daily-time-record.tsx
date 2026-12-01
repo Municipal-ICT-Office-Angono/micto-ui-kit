@@ -1,10 +1,10 @@
-/**
- * @title Daily Time Record
- * @description A highly-detailed visual log grid for employee attendance, featuring calculated stats, weekend/holiday highlighting, and interactive log adjustments.
- * @categories react, component, micto
- */
 "use client";
 
+/**
+ * @title Daily Time Record
+ * @description An employee attendance log grid with calculated totals, schedule slot columns, and adjustment filing.
+ * @categories react, component, micto
+ */
 import * as React from "react";
 import {
   Calendar,
@@ -56,7 +56,7 @@ export interface ScheduleConfig {
 
 export interface DtrLogEntry {
   date: string; // Format: "YYYY-MM-DD"
-  punches: Record<string, string | undefined>; // keys match ScheduleSlot.key, values in 12h format
+  punches: Record<string, string | undefined>;
   overtimeIn?: string;
   overtimeOut?: string;
   status:
@@ -67,8 +67,8 @@ export interface DtrLogEntry {
     | "leave"
     | "weekend"
     | "holiday";
-  leaveType?: string; // e.g. "Sick Leave"
-  holidayName?: string; // e.g. "Independence Day"
+  leaveType?: string;
+  holidayName?: string;
   tardinessMinutes?: number;
   undertimeMinutes?: number;
 }
@@ -78,13 +78,10 @@ export interface DailyTimeRecordProps extends React.HTMLAttributes<HTMLDivElemen
   employeeName: string;
   department: string;
   position: string;
-  month: string; // e.g. "October 2026"
+  month: string;
   schedule: ScheduleConfig;
   logs: DtrLogEntry[];
-  onFileAdjustment?: (
-    date: string,
-    slotKey: string,
-  ) => void;
+  onFileAdjustment?: (date: string, slotKey: string) => void;
   onSaveAdjustment?: (
     date: string,
     slotKey: string,
@@ -101,10 +98,9 @@ const convert12to24 = (time12?: string): string => {
   const [, hoursStr, minutesStr, ampm] = match;
   if (!hoursStr || !minutesStr || !ampm) return "";
   let hours = parseInt(hoursStr, 10);
-  const minutes = minutesStr;
   if (ampm.toUpperCase() === "PM" && hours < 12) hours += 12;
   if (ampm.toUpperCase() === "AM" && hours === 12) hours = 0;
-  return `${String(hours).padStart(2, "0")}:${minutes}`;
+  return `${String(hours).padStart(2, "0")}:${minutesStr}`;
 };
 
 const convert24to12 = (time24?: string): string => {
@@ -131,6 +127,37 @@ const getDefaultTime = (schedule: ScheduleConfig, slotKey: string): string => {
   return slot?.expectedTime ?? "08:00";
 };
 
+const WEEKDAY_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+});
+
+// Parse YYYY-MM-DD in local time so negative UTC offsets never shift the calendar day backward.
+const formatDateLabel = (dateStr: string) => {
+  const isoMatch = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    const localDate = new Date(year, month - 1, day);
+    if (!Number.isNaN(localDate.getTime())) {
+      return {
+        dayNum: String(day).padStart(2, "0"),
+        dayOfWeek: WEEKDAY_FORMATTER.format(localDate),
+      };
+    }
+  }
+
+  const parsed = new Date(dateStr);
+  if (!Number.isNaN(parsed.getTime())) {
+    return {
+      dayNum: String(parsed.getDate()).padStart(2, "0"),
+      dayOfWeek: WEEKDAY_FORMATTER.format(parsed),
+    };
+  }
+
+  return { dayNum: dateStr, dayOfWeek: "" };
+};
+
 const computeDayHours = (
   log: DtrLogEntry,
   schedule: ScheduleConfig,
@@ -139,7 +166,8 @@ const computeDayHours = (
   let totalMinutes = 0;
 
   for (let i = 0; i < slots.length; i++) {
-    const slot = slots[i]!;
+    const slot = slots[i];
+    if (!slot) continue;
     if (slot.type === "in") {
       const outSlot = slots.slice(i + 1).find((s) => s.type === "out");
       if (!outSlot) break;
@@ -151,7 +179,7 @@ const computeDayHours = (
         const inMin = toMinutes(convert12to24(inTime));
         const outMin = toMinutes(convert12to24(outTime));
         let diff = outMin - inMin;
-        if (diff < 0) diff += 24 * 60; // cross-midnight support
+        if (diff < 0) diff += 24 * 60;
         totalMinutes += diff;
       }
     }
@@ -181,7 +209,6 @@ export const DailyTimeRecord = React.forwardRef<
     },
     ref,
   ) => {
-    // States for internal correction/adjustment sheet
     const [isSheetOpen, setIsSheetOpen] = React.useState(false);
     const [targetDate, setTargetDate] = React.useState("");
     const [targetField, setTargetField] = React.useState<string | null>(null);
@@ -189,7 +216,18 @@ export const DailyTimeRecord = React.forwardRef<
     const [reason, setReason] = React.useState("Biometric reader sync error");
     const [notes, setNotes] = React.useState("");
     const [isSubmitting, setIsSubmitting] = React.useState(false);
+    const [submitError, setSubmitError] = React.useState<string | null>(null);
     const [showSuccess, setShowSuccess] = React.useState(false);
+
+    const mountedRef = React.useRef(true);
+    const formId = React.useId();
+
+    React.useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+      };
+    }, []);
 
     const handleSlotClick = (
       date: string,
@@ -201,10 +239,13 @@ export const DailyTimeRecord = React.forwardRef<
       } else if (onSaveAdjustment) {
         setTargetDate(date);
         setTargetField(slotKey);
-        const time24 = currentTime ? convert12to24(currentTime) : getDefaultTime(schedule, slotKey);
+        const time24 = currentTime
+          ? convert12to24(currentTime)
+          : getDefaultTime(schedule, slotKey);
         setCorrectedTime(time24);
         setReason("Biometric reader sync error");
         setNotes("");
+        setSubmitError(null);
         setShowSuccess(false);
         setIsSheetOpen(true);
       }
@@ -215,22 +256,42 @@ export const DailyTimeRecord = React.forwardRef<
       if (!targetDate || !targetField || !onSaveAdjustment) return;
 
       setIsSubmitting(true);
+      setSubmitError(null);
       const time12 = convert24to12(correctedTime);
       Promise.resolve(
         onSaveAdjustment(targetDate, targetField, time12, reason, notes),
       )
         .then(() => {
-          setShowSuccess(true);
+          if (mountedRef.current) {
+            setShowSuccess(true);
+          }
         })
         .catch((err) => {
-          console.error("Failed to save DTR adjustment:", err);
+          if (mountedRef.current) {
+            setSubmitError(
+              err instanceof Error
+                ? err.message
+                : "Failed to save DTR adjustment. Please try again.",
+            );
+          }
         })
         .finally(() => {
-          setIsSubmitting(false);
+          if (mountedRef.current) {
+            setIsSubmitting(false);
+          }
         });
     };
 
-    // 1. Compute aggregates automatically
+    const firstInSlotKey = React.useMemo(
+      () => schedule.slots.find((s) => s.type === "in")?.key,
+      [schedule.slots],
+    );
+
+    const lastOutSlotKey = React.useMemo(
+      () => [...schedule.slots].reverse().find((s) => s.type === "out")?.key,
+      [schedule.slots],
+    );
+
     const stats = React.useMemo(() => {
       let daysWorked = 0;
       let totalLates = 0;
@@ -256,7 +317,6 @@ export const DailyTimeRecord = React.forwardRef<
           totalAbsents++;
         }
 
-        // Compute total hours from actual punch times
         let dayHours = computeDayHours(log, schedule);
         if (log.overtimeIn && log.overtimeOut) {
           const otIn = toMinutes(convert12to24(log.overtimeIn));
@@ -290,43 +350,33 @@ export const DailyTimeRecord = React.forwardRef<
       };
     }, [logs, schedule]);
 
-    // Format helper for dates (e.g. "01 Mon")
-    const formatDateLabel = (dateStr: string) => {
-      try {
-        const d = new Date(dateStr);
-        const dayNum = String(d.getDate()).padStart(2, "0");
-        const dayOfWeek = d.toLocaleDateString("en-US", { weekday: "short" });
-        return { dayNum, dayOfWeek };
-      } catch {
-        return { dayNum: dateStr, dayOfWeek: "" };
-      }
-    };
+    const hasAdjustment = Boolean(onFileAdjustment || onSaveAdjustment);
 
-    // Render helper for single cell with hover edit triggers
     const renderTimeCell = (
       date: string,
       time?: string,
       slotKey: string = "in",
       isWeekendOrHoliday: boolean = false,
     ) => {
-      const hasAdjustment = !!onFileAdjustment || !!onSaveAdjustment;
-
       if (!time) {
-        if (isWeekendOrHoliday)
+        if (isWeekendOrHoliday) {
           return <span className="text-muted-foreground/30">-</span>;
+        }
 
         return (
-          <div className="group relative flex items-center justify-center min-h-9 w-full">
-            <span className="text-red-500/70 font-semibold text-xs transition-opacity group-hover:opacity-0">
+          <div className="group relative flex min-h-9 w-full items-center justify-center">
+            <span className="text-xs font-semibold text-destructive/80 transition-opacity group-hover:opacity-0">
               ---
             </span>
             {hasAdjustment && (
               <button
+                type="button"
+                aria-label={`Request adjustment for ${slotKey} on ${date}`}
                 onClick={() => handleSlotClick(date, slotKey, time)}
-                className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-primary/10 rounded-md text-primary text-[10px] font-bold gap-1 shadow-xs border border-primary/20"
+                className="absolute inset-0 flex items-center justify-center gap-1 rounded-md border border-primary/20 bg-primary/10 text-[10px] font-bold text-primary opacity-0 shadow-xs transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
                 title={`Request adjustment for ${slotKey}`}
               >
-                <FileEdit className="h-3 w-3" />
+                <FileEdit className="size-3" aria-hidden="true" />
                 <span>Adjust</span>
               </button>
             )}
@@ -335,18 +385,20 @@ export const DailyTimeRecord = React.forwardRef<
       }
 
       return (
-        <div className="group relative flex items-center justify-center min-h-9 w-full">
-          <span className="text-foreground transition-opacity group-hover:opacity-30">
+        <div className="group relative flex min-h-9 w-full items-center justify-center">
+          <span className="tabular-nums text-foreground transition-opacity group-hover:opacity-30">
             {time}
           </span>
           {hasAdjustment && (
             <button
+              type="button"
+              aria-label={`Edit ${slotKey} log on ${date}`}
               onClick={() => handleSlotClick(date, slotKey, time)}
-              className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-muted/80 rounded-md text-muted-foreground text-[10px] font-medium gap-1 border"
+              className="absolute inset-0 flex items-center justify-center gap-1 rounded-md border bg-muted/80 text-[10px] font-medium text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
               title={`Edit log for ${slotKey}`}
             >
-              <FileEdit className="h-3 w-3 text-primary" />
-              <span className="text-primary font-bold">Edit</span>
+              <FileEdit className="size-3 text-primary" aria-hidden="true" />
+              <span className="font-bold text-primary">Edit</span>
             </button>
           )}
         </div>
@@ -357,122 +409,121 @@ export const DailyTimeRecord = React.forwardRef<
       <TooltipProvider>
         <Card
           ref={ref}
-          className={cn("w-full shadow-md overflow-hidden", className)}
+          className={cn("w-full overflow-hidden shadow-md", className)}
           {...props}
         >
-          {/* Card Header: Metadata Block */}
-          <CardHeader className="border-b bg-muted/20 pb-4 space-y-4">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
-                  <UserCircle className="h-6 w-6" />
+          <CardHeader className="flex flex-col gap-4 border-b bg-muted/20 pb-4">
+            <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="rounded-xl bg-primary/10 p-2.5 text-primary">
+                  <UserCircle className="size-6" aria-hidden="true" />
                 </div>
-                <div>
-                  <h3 className="text-lg font-bold tracking-tight text-foreground">
+                <div className="min-w-0">
+                  <h3 className="truncate text-lg font-bold tracking-tight text-foreground">
                     {employeeName}
                   </h3>
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground mt-0.5">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
                     <span className="font-semibold text-foreground/80">
                       {position}
                     </span>
-                    <span className="text-muted-foreground/40">•</span>
+                    <span aria-hidden="true" className="text-muted-foreground/40">
+                      •
+                    </span>
                     <span>{department}</span>
-                    <span className="text-muted-foreground/40">•</span>
-                    <span className="font-mono">ID: {employeeId}</span>
+                    <span aria-hidden="true" className="text-muted-foreground/40">
+                      •
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      ID: {employeeId}
+                    </span>
                   </div>
                 </div>
               </div>
 
-              {/* Month Selection Badge */}
-              <div className="flex items-center gap-2 self-start md:self-center text-nowrap">
+              <div className="flex items-center gap-2 self-start text-nowrap md:self-center">
                 <Badge
                   variant="outline"
-                  className="h-8 px-3 rounded-lg border-primary/20 bg-primary/5 text-primary text-xs font-semibold gap-1.5"
+                  className="h-8 gap-1.5 rounded-lg border-primary/20 bg-primary/5 px-3 text-xs font-semibold text-primary"
                 >
-                  <Calendar className="h-3.5 w-3.5" />
+                  <Calendar className="size-3.5" aria-hidden="true" />
                   <span>{month}</span>
                 </Badge>
               </div>
             </div>
 
-            {/* Aggregated Stats Overview Bar */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
-              {/* Stat 1: Worked Days */}
-              <div className="flex items-center gap-3 p-3 rounded-xl border bg-card/50">
-                <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="h-4 w-4" />
+            <div className="grid grid-cols-2 gap-3 pt-2 lg:grid-cols-4">
+              <div className="flex items-center gap-3 rounded-xl border bg-card/50 p-3">
+                <div className="rounded-lg bg-emerald-500/10 p-2 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="size-4" aria-hidden="true" />
                 </div>
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <div className="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
                     Days Worked
                   </div>
-                  <div className="text-base font-bold mt-0.5">
+                  <div className="mt-0.5 text-base font-bold tabular-nums">
                     {stats.daysWorked}{" "}
-                    <span className="text-xs text-muted-foreground font-normal">
+                    <span className="text-xs font-normal text-muted-foreground">
                       / {logs.length}
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* Stat 2: Hours Rendered */}
-              <div className="flex items-center gap-3 p-3 rounded-xl border bg-card/50">
-                <div className="p-2 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
-                  <Clock className="h-4 w-4" />
+              <div className="flex items-center gap-3 rounded-xl border bg-card/50 p-3">
+                <div className="rounded-lg bg-blue-500/10 p-2 text-blue-600 dark:text-blue-400">
+                  <Clock className="size-4" aria-hidden="true" />
                 </div>
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <div className="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
                     Hours Rendered
                   </div>
-                  <div className="text-base font-bold mt-0.5">
+                  <div className="mt-0.5 text-base font-bold tabular-nums">
                     {stats.totalHours}{" "}
-                    <span className="text-xs text-muted-foreground font-normal">
+                    <span className="text-xs font-normal text-muted-foreground">
                       hrs
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* Stat 3: Late / Undertime */}
-              <div className="flex items-center gap-3 p-3 rounded-xl border bg-card/50">
-                <div className="p-2 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                  <AlertTriangle className="h-4 w-4" />
+              <div className="flex items-center gap-3 rounded-xl border bg-card/50 p-3">
+                <div className="rounded-lg bg-amber-500/10 p-2 text-amber-600 dark:text-amber-400">
+                  <AlertTriangle className="size-4" aria-hidden="true" />
                 </div>
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <div className="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
                     Late / Undertime
                   </div>
-                  <div className="text-base font-bold mt-0.5">
+                  <div className="mt-0.5 text-base font-bold tabular-nums">
                     {stats.totalLates}{" "}
-                    <span className="text-xs text-muted-foreground font-normal">
+                    <span className="text-xs font-normal text-muted-foreground">
                       m
                     </span>
-                    <span className="text-muted-foreground/40 mx-1.5">|</span>
+                    <span className="mx-1.5 text-muted-foreground/40">|</span>
                     {stats.totalUnderTime}{" "}
-                    <span className="text-xs text-muted-foreground font-normal">
+                    <span className="text-xs font-normal text-muted-foreground">
                       m
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* Stat 4: Leaves & Absences */}
-              <div className="flex items-center gap-3 p-3 rounded-xl border bg-card/50">
-                <div className="p-2 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400">
-                  <FileText className="h-4 w-4" />
+              <div className="flex items-center gap-3 rounded-xl border bg-card/50 p-3">
+                <div className="rounded-lg bg-rose-500/10 p-2 text-rose-600 dark:text-rose-400">
+                  <FileText className="size-4" aria-hidden="true" />
                 </div>
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <div className="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
                     Leaves / Absences
                   </div>
-                  <div className="text-base font-bold mt-0.5">
+                  <div className="mt-0.5 text-base font-bold tabular-nums">
                     {stats.totalLeaves}{" "}
-                    <span className="text-xs text-muted-foreground font-normal">
+                    <span className="text-xs font-normal text-muted-foreground">
                       LV
                     </span>
-                    <span className="text-muted-foreground/40 mx-1.5">|</span>
+                    <span className="mx-1.5 text-muted-foreground/40">|</span>
                     {stats.totalAbsents}{" "}
-                    <span className="text-xs text-muted-foreground font-normal">
+                    <span className="text-xs font-normal text-muted-foreground">
                       AB
                     </span>
                   </div>
@@ -481,262 +532,268 @@ export const DailyTimeRecord = React.forwardRef<
             </div>
           </CardHeader>
 
-          {/* DTR Grid Table */}
           <CardContent className="p-0">
-            <div className="overflow-x-auto w-full">
-              <table className="w-full text-center border-collapse min-w-[700px] text-xs">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[700px] border-collapse text-center text-xs">
                 <thead>
-                  <tr className="bg-muted/50 border-b text-muted-foreground uppercase font-bold tracking-wider text-[10px] select-none">
-                    <th className="py-3 px-4 text-left w-[100px]">Date</th>
+                  <tr className="border-b bg-muted/50 text-[10px] font-bold tracking-wider text-muted-foreground uppercase select-none">
+                    <th className="w-[100px] px-4 py-3 text-left">Date</th>
                     {schedule.slots.map((slot) => (
-                      <th key={slot.key} className="py-3 px-2 border-l">{slot.label}</th>
+                      <th key={slot.key} className="border-l px-2 py-3">
+                        {slot.label}
+                      </th>
                     ))}
-                    <th className="py-3 px-2 border-l">Overtime</th>
-                    <th className="py-3 px-2 border-l w-[80px]">Total</th>
-                    <th className="py-3 px-4 border-l text-right w-[150px]">
+                    <th className="border-l px-2 py-3">Overtime</th>
+                    <th className="w-[80px] border-l px-2 py-3">Total</th>
+                    <th className="w-[150px] border-l px-4 py-3 text-right">
                       Status
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
-                  {logs.map((log) => {
-                    const { dayNum, dayOfWeek } = formatDateLabel(log.date);
+                  {logs.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={schedule.slots.length + 4}
+                        className="px-4 py-10 text-center text-xs text-muted-foreground"
+                      >
+                        No attendance logs recorded for {month}.
+                      </td>
+                    </tr>
+                  ) : (
+                    logs.map((log) => {
+                      const { dayNum, dayOfWeek } = formatDateLabel(log.date);
 
-                    const isWeekend = log.status === "weekend";
-                    const isHoliday = log.status === "holiday";
-                    const isLeave = log.status === "leave";
-                    const isAbsent = log.status === "absent";
+                      const isWeekend = log.status === "weekend";
+                      const isHoliday = log.status === "holiday";
+                      const isLeave = log.status === "leave";
+                      const isAbsent = log.status === "absent";
+                      const isWeekendOrHoliday = isWeekend || isHoliday;
 
-                    const isWeekendOrHoliday = isWeekend || isHoliday;
+                      let rowBg = "hover:bg-muted/30 transition-colors";
+                      if (isWeekend)
+                        rowBg =
+                          "bg-muted/30 text-muted-foreground/70 hover:bg-muted/40 transition-colors";
+                      if (isHoliday)
+                        rowBg =
+                          "bg-amber-500/5 hover:bg-amber-500/10 border-amber-500/10 text-foreground transition-colors";
+                      if (isLeave)
+                        rowBg =
+                          "bg-violet-500/5 hover:bg-violet-500/10 border-violet-500/10 transition-colors";
+                      if (isAbsent)
+                        rowBg =
+                          "bg-rose-500/5 hover:bg-rose-500/10 border-rose-500/10 transition-colors";
 
-                    // Row colors
-                    let rowBg = "hover:bg-muted/30 transition-colors";
-                    if (isWeekend)
-                      rowBg =
-                        "bg-muted/30 text-muted-foreground/70 hover:bg-muted/40 transition-colors";
-                    if (isHoliday)
-                      rowBg =
-                        "bg-amber-500/5 hover:bg-amber-500/10 border-amber-500/10 text-foreground transition-colors";
-                    if (isLeave)
-                      rowBg =
-                        "bg-violet-500/5 hover:bg-violet-500/10 border-violet-500/10 transition-colors";
-                    if (isAbsent)
-                      rowBg =
-                        "bg-rose-500/5 hover:bg-rose-500/10 border-rose-500/10 transition-colors";
+                      return (
+                        <tr key={log.date} className={cn("group/row", rowBg)}>
+                          <td className="px-4 py-2.5 text-left font-mono font-medium tabular-nums">
+                            <span className="font-bold text-foreground">
+                              {dayNum}
+                            </span>
+                            <span className="ml-2 font-sans text-[10px] text-muted-foreground/70 uppercase select-none">
+                              {dayOfWeek}
+                            </span>
+                          </td>
 
-                    return (
-                      <tr key={log.date} className={cn("group/row", rowBg)}>
-                        {/* 1. Date Col */}
-                        <td className="py-2.5 px-4 font-mono font-medium text-left">
-                          <span className="text-foreground font-bold">
-                            {dayNum}
-                          </span>
-                          <span className="text-muted-foreground/60 ml-2 font-sans text-[10px] uppercase select-none">
-                            {dayOfWeek}
-                          </span>
-                        </td>
+                          {schedule.slots.map((slot) => {
+                            const time = log.punches[slot.key];
+                            const showTardiness =
+                              slot.key === firstInSlotKey &&
+                              Boolean(log.tardinessMinutes);
+                            const showUndertime =
+                              slot.key === lastOutSlotKey &&
+                              Boolean(log.undertimeMinutes);
 
-                        {/* Dynamic schedule slot columns */}
-                        {schedule.slots.map((slot) => {
-                          const time = log.punches[slot.key];
-                          const firstInSlot = schedule.slots.find((s) => s.type === "in");
-                          const lastOutSlot = [...schedule.slots].reverse().find((s) => s.type === "out");
-                          const isFirstIn = slot.key === firstInSlot?.key;
-                          const isLastOut = slot.key === lastOutSlot?.key;
+                            if (showTardiness) {
+                              return (
+                                <td
+                                  key={slot.key}
+                                  className="border-l px-2 py-1 font-mono font-bold text-amber-600 dark:text-amber-400"
+                                >
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <div className="cursor-help">
+                                        {renderTimeCell(
+                                          log.date,
+                                          time,
+                                          slot.key,
+                                          isWeekendOrHoliday,
+                                        )}
+                                      </div>
+                                    </TooltipTrigger>
+                                    <TooltipContent
+                                      className="max-w-[200px] p-2 text-xs"
+                                      side="top"
+                                    >
+                                      <span className="font-semibold text-amber-600 dark:text-amber-400">
+                                        Tardy / Late Clock-In
+                                      </span>
+                                      : {log.tardinessMinutes} minutes late.
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </td>
+                              );
+                            }
 
-                          const showTardiness = isFirstIn && !!log.tardinessMinutes;
-                          const showUndertime = isLastOut && !!log.undertimeMinutes;
+                            if (showUndertime) {
+                              return (
+                                <td
+                                  key={slot.key}
+                                  className="border-l px-2 py-1 font-mono font-bold text-amber-600 dark:text-amber-400"
+                                >
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <div className="cursor-help">
+                                        {renderTimeCell(
+                                          log.date,
+                                          time,
+                                          slot.key,
+                                          isWeekendOrHoliday,
+                                        )}
+                                      </div>
+                                    </TooltipTrigger>
+                                    <TooltipContent
+                                      className="max-w-[200px] p-2 text-xs"
+                                      side="top"
+                                    >
+                                      <span className="font-semibold text-amber-600 dark:text-amber-400">
+                                        Undertime / Early Out
+                                      </span>
+                                      : {log.undertimeMinutes} minutes
+                                      undertime.
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </td>
+                              );
+                            }
 
-                          if (showTardiness) {
                             return (
                               <td
                                 key={slot.key}
-                                className={cn(
-                                  "py-1 px-2 border-l font-mono",
-                                  "text-amber-500 font-bold",
-                                )}
+                                className="border-l px-2 py-1 font-mono"
                               >
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <div className="cursor-help">
-                                      {renderTimeCell(
-                                        log.date,
-                                        time,
-                                        slot.key,
-                                        isWeekendOrHoliday,
-                                      )}
-                                    </div>
-                                  </TooltipTrigger>
-                                  <TooltipContent
-                                    className="text-xs p-2 max-w-[200px]"
-                                    side="top"
-                                  >
-                                    <span className="font-semibold text-amber-500">
-                                      Tardy / Late Clock-In
-                                    </span>
-                                    : {log.tardinessMinutes} minutes late.
-                                  </TooltipContent>
-                                </Tooltip>
+                                {renderTimeCell(
+                                  log.date,
+                                  time,
+                                  slot.key,
+                                  isWeekendOrHoliday,
+                                )}
                               </td>
                             );
-                          }
+                          })}
 
-                          if (showUndertime) {
-                            return (
-                              <td
-                                key={slot.key}
-                                className={cn(
-                                  "py-1 px-2 border-l font-mono",
-                                  "text-amber-500 font-bold",
-                                )}
-                              >
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <div className="cursor-help">
-                                      {renderTimeCell(
-                                        log.date,
-                                        time,
-                                        slot.key,
-                                        isWeekendOrHoliday,
-                                      )}
-                                    </div>
-                                  </TooltipTrigger>
-                                  <TooltipContent
-                                    className="text-xs p-2 max-w-[200px]"
-                                    side="top"
+                          <td className="border-l px-2 py-1 font-mono tabular-nums">
+                            {log.overtimeIn && log.overtimeOut ? (
+                              <span className="font-medium text-blue-600 dark:text-blue-400">
+                                {log.overtimeIn} - {log.overtimeOut}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground/30">
+                                -
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="border-l px-2 py-2.5 font-mono font-semibold tabular-nums">
+                            {!isWeekendOrHoliday && !isLeave && !isAbsent ? (
+                              <span>
+                                {computeDayHours(log, schedule).toFixed(1)}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground/30">
+                                -
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="border-l px-4 py-2.5 text-right">
+                            {isHoliday && (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Badge
+                                    variant="outline"
+                                    className="cursor-help rounded-md border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-amber-700 uppercase dark:text-amber-400"
                                   >
-                                    <span className="font-semibold text-amber-500">
-                                      Undertime / Early Out
-                                    </span>
-                                    : {log.undertimeMinutes} minutes undertime.
-                                  </TooltipContent>
-                                </Tooltip>
-                              </td>
-                            );
-                          }
+                                    Holiday
+                                  </Badge>
+                                </TooltipTrigger>
+                                <TooltipContent side="left">
+                                  <span className="font-bold">
+                                    {log.holidayName}
+                                  </span>{" "}
+                                  (Paid Legal Holiday)
+                                </TooltipContent>
+                              </Tooltip>
+                            )}
 
-                          return (
-                            <td key={slot.key} className="py-1 px-2 border-l font-mono">
-                              {renderTimeCell(
-                                log.date,
-                                time,
-                                slot.key,
-                                isWeekendOrHoliday,
-                              )}
-                            </td>
-                          );
-                        })}
+                            {isWeekend && (
+                              <Badge
+                                variant="outline"
+                                className="rounded-md border-muted-foreground/10 bg-muted/10 px-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-muted-foreground/80 uppercase"
+                              >
+                                Weekend
+                              </Badge>
+                            )}
 
-                        {/* Overtime Col */}
-                        <td className="py-1 px-2 border-l font-mono">
-                          {log.overtimeIn && log.overtimeOut ? (
-                            <span className="text-blue-500 font-medium">
-                              {log.overtimeIn} - {log.overtimeOut}
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground/30">-</span>
-                          )}
-                        </td>
+                            {isLeave && (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Badge
+                                    variant="outline"
+                                    className="cursor-help rounded-md border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-violet-700 uppercase dark:text-violet-400"
+                                  >
+                                    On Leave
+                                  </Badge>
+                                </TooltipTrigger>
+                                <TooltipContent side="left">
+                                  <span className="font-bold">
+                                    {log.leaveType}
+                                  </span>{" "}
+                                  - Approved leave of absence.
+                                </TooltipContent>
+                              </Tooltip>
+                            )}
 
-                        {/* Total Daily Hours */}
-                        <td className="py-2.5 px-2 border-l font-mono font-semibold">
-                          {!isWeekendOrHoliday && !isLeave && !isAbsent ? (
-                            <span>
-                              {computeDayHours(log, schedule).toFixed(1)}
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground/30">-</span>
-                          )}
-                        </td>
+                            {isAbsent && (
+                              <Badge
+                                variant="destructive"
+                                className="rounded-md px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase"
+                              >
+                                Absent
+                              </Badge>
+                            )}
 
-                        {/* 8. Status Badge Col */}
-                        <td className="py-2.5 px-4 border-l text-right">
-                          {isHoliday && (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Badge
-                                  variant="outline"
-                                  className="cursor-help rounded-md px-1.5 py-0.5 border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold text-[9px] uppercase tracking-wider"
-                                >
-                                  Holiday
-                                </Badge>
-                              </TooltipTrigger>
-                              <TooltipContent side="left">
-                                <span className="font-bold">
-                                  {log.holidayName}
-                                </span>{" "}
-                                (Paid Legal Holiday)
-                              </TooltipContent>
-                            </Tooltip>
-                          )}
+                            {log.status === "late" && (
+                              <Badge
+                                variant="outline"
+                                className="rounded-md border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-amber-700 uppercase dark:text-amber-400"
+                              >
+                                Late
+                              </Badge>
+                            )}
 
-                          {isWeekend && (
-                            <Badge
-                              variant="outline"
-                              className="rounded-md px-1.5 py-0.5 border-muted-foreground/10 bg-muted/10 text-muted-foreground/80 text-[9px] uppercase tracking-wider font-semibold"
-                            >
-                              Weekend
-                            </Badge>
-                          )}
+                            {log.status === "undertime" && (
+                              <Badge
+                                variant="outline"
+                                className="rounded-md border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-amber-700 uppercase dark:text-amber-400"
+                              >
+                                Undertime
+                              </Badge>
+                            )}
 
-                          {isLeave && (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Badge
-                                  variant="outline"
-                                  className="cursor-help rounded-md px-1.5 py-0.5 border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400 font-bold text-[9px] uppercase tracking-wider"
-                                >
-                                  On Leave
-                                </Badge>
-                              </TooltipTrigger>
-                              <TooltipContent side="left">
-                                <span className="font-bold">
-                                  {log.leaveType}
-                                </span>{" "}
-                                - Approved leave of absence.
-                              </TooltipContent>
-                            </Tooltip>
-                          )}
-
-                          {isAbsent && (
-                            <Badge
-                              variant="destructive"
-                              className="rounded-md px-1.5 py-0.5 font-bold text-[9px] uppercase tracking-wider"
-                            >
-                              Absent
-                            </Badge>
-                          )}
-
-                          {log.status === "late" && (
-                            <Badge
-                              variant="outline"
-                              className="rounded-md px-1.5 py-0.5 border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold text-[9px] uppercase tracking-wider"
-                            >
-                              Late
-                            </Badge>
-                          )}
-
-                          {log.status === "undertime" && (
-                            <Badge
-                              variant="outline"
-                              className="rounded-md px-1.5 py-0.5 border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold text-[9px] uppercase tracking-wider"
-                            >
-                              Undertime
-                            </Badge>
-                          )}
-
-                          {log.status === "regular" && (
-                            <Badge
-                              variant="outline"
-                              className="rounded-md px-1.5 py-0.5 border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold text-[9px] uppercase tracking-wider"
-                            >
-                              Regular
-                            </Badge>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                            {log.status === "regular" && (
+                              <Badge
+                                variant="outline"
+                                className="rounded-md border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-emerald-700 uppercase dark:text-emerald-400"
+                              >
+                                Regular
+                              </Badge>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -744,13 +801,13 @@ export const DailyTimeRecord = React.forwardRef<
         </Card>
 
         <Sheet open={isSheetOpen} onOpenChange={setIsSheetOpen}>
-          <SheetContent className="sm:max-w-md h-full flex flex-col p-6">
+          <SheetContent className="flex h-full flex-col p-6 sm:max-w-md">
             {!showSuccess ? (
               <form
                 onSubmit={handleSubmitCorrection}
-                className="flex-1 flex flex-col justify-between min-h-0"
+                className="flex min-h-0 flex-1 flex-col justify-between"
               >
-                <div className="space-y-6">
+                <div className="flex flex-col gap-6">
                   <SheetHeader className="px-0 pt-0 pb-2">
                     <SheetTitle className="text-base font-bold tracking-tight">
                       DTR Adjustment Slip
@@ -761,55 +818,59 @@ export const DailyTimeRecord = React.forwardRef<
                     </SheetDescription>
                   </SheetHeader>
 
-                  <div className="space-y-4 pt-2">
-                    {/* Date details */}
-                    <div className="flex items-center gap-3 p-3 rounded-lg border bg-muted/20 text-xs">
-                      <CalendarDays className="h-4 w-4 text-primary shrink-0" />
+                  <div className="flex flex-col gap-4 pt-2">
+                    <div className="flex items-center gap-3 rounded-lg border bg-muted/20 p-3 text-xs">
+                      <CalendarDays
+                        className="size-4 shrink-0 text-primary"
+                        aria-hidden="true"
+                      />
                       <div>
                         <div className="font-semibold text-muted-foreground">
                           Target Date
                         </div>
-                        <div className="font-bold text-foreground mt-0.5">
+                        <div className="mt-0.5 font-bold tabular-nums text-foreground">
                           {targetDate}
                         </div>
                       </div>
                     </div>
 
-                    {/* Punch Field Input */}
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold">Log Slot</Label>
-                      <div className="bg-muted px-3 py-2 rounded-lg text-xs font-mono font-bold text-primary uppercase select-none w-fit">
-                        {schedule.slots.find((s) => s.key === targetField)?.label ?? targetField}
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-xs font-semibold">Log Slot</span>
+                      <div className="w-fit rounded-lg bg-muted px-3 py-2 font-mono text-xs font-bold text-primary uppercase select-none">
+                        {schedule.slots.find((s) => s.key === targetField)
+                          ?.label ?? targetField}
                       </div>
                     </div>
 
-                    {/* Time input */}
-                    <div className="space-y-1.5">
+                    <div className="flex flex-col gap-1.5">
                       <Label
-                        htmlFor="correctedTime"
+                        htmlFor={`${formId}-correctedTime`}
                         className="text-xs font-semibold"
                       >
                         Corrected Time
                       </Label>
                       <Input
-                        id="correctedTime"
+                        id={`${formId}-correctedTime`}
                         type="time"
                         value={correctedTime}
                         onChange={(e) => setCorrectedTime(e.target.value)}
-                        className="text-xs h-9 rounded-lg block w-full"
+                        className="block h-9 w-full rounded-lg text-xs"
                         required
                       />
                     </div>
 
-                    {/* Predefined Reasons */}
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold">
+                    <div className="flex flex-col gap-1.5">
+                      <Label
+                        htmlFor={`${formId}-reasonCategory`}
+                        className="text-xs font-semibold"
+                      >
                         Reason Category
                       </Label>
                       <select
+                        id={`${formId}-reasonCategory`}
                         value={reason}
                         onChange={(e) => setReason(e.target.value)}
-                        className="flex h-9 w-full rounded-lg border border-input bg-background px-3 py-1 text-xs shadow-xs transition-colors file:border-0 file:bg-transparent file:text-xs file:font-medium placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                        className="flex h-9 w-full rounded-lg border border-input bg-background px-3 py-1 text-xs shadow-xs transition-colors file:border-0 file:bg-transparent file:text-xs file:font-medium placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <option value="Biometric reader sync error">
                           Biometric device reader error
@@ -826,63 +887,72 @@ export const DailyTimeRecord = React.forwardRef<
                       </select>
                     </div>
 
-                    {/* Justification remarks */}
-                    <div className="space-y-1.5">
+                    <div className="flex flex-col gap-1.5">
                       <Label
-                        htmlFor="justification"
+                        htmlFor={`${formId}-justification`}
                         className="text-xs font-semibold"
                       >
                         Justification / Remarks
                       </Label>
                       <Textarea
-                        id="justification"
+                        id={`${formId}-justification`}
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
-                        placeholder="Explain the context of this adjustment request..."
-                        className="text-xs rounded-lg min-h-[90px] resize-none"
+                        placeholder="Explain the context of this adjustment request…"
+                        className="min-h-[90px] resize-none rounded-lg text-xs"
                       />
                     </div>
+
+                    {submitError && (
+                      <p
+                        role="alert"
+                        className="rounded-md border border-destructive/20 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                      >
+                        {submitError}
+                      </p>
+                    )}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 pt-6 border-t mt-auto shrink-0 w-full">
+                <div className="mt-auto flex w-full shrink-0 items-center gap-3 border-t pt-6">
                   <Button
                     type="button"
                     variant="outline"
                     onClick={() => setIsSheetOpen(false)}
-                    className="flex-1 text-xs h-9 rounded-lg"
+                    className="h-9 flex-1 rounded-lg text-xs"
                   >
                     Cancel
                   </Button>
                   <Button
                     type="submit"
                     disabled={isSubmitting}
-                    className="flex-1 text-xs h-9 rounded-lg gap-1.5"
+                    className="h-9 flex-1 gap-1.5 rounded-lg text-xs"
                   >
-                    <Check className="h-4 w-4" />
-                    <span>{isSubmitting ? "Saving..." : "Save"}</span>
+                    <Check className="size-4" aria-hidden="true" />
+                    <span>{isSubmitting ? "Saving…" : "Save"}</span>
                   </Button>
                 </div>
               </form>
             ) : (
-              <div className="h-full flex flex-col justify-center items-center text-center p-6 space-y-4">
-                <div className="p-3 bg-emerald-500/10 text-emerald-500 rounded-full">
-                  <CheckCircle2 className="h-10 w-10 animate-bounce" />
+              <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
+                <div className="rounded-full bg-emerald-500/10 p-3 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="size-10" aria-hidden="true" />
                 </div>
-                <div className="space-y-1.5">
+                <div className="flex flex-col gap-1.5">
                   <h4 className="text-base font-bold text-foreground">
-                    Adjustment Request Filed!
+                    Adjustment Request Filed
                   </h4>
-                  <p className="text-xs text-muted-foreground leading-relaxed max-w-[280px]">
+                  <p className="max-w-[280px] text-xs leading-relaxed text-muted-foreground">
                     Your request has been routed to{" "}
                     <strong>HR Administrative Review</strong> and applied
                     locally in your feed.
                   </p>
                 </div>
-                <div className="pt-4 w-full">
+                <div className="w-full pt-4">
                   <Button
+                    type="button"
                     onClick={() => setIsSheetOpen(false)}
-                    className="w-full text-xs h-9 rounded-lg"
+                    className="h-9 w-full rounded-lg text-xs"
                   >
                     Return to Dashboard
                   </Button>
@@ -898,14 +968,12 @@ export const DailyTimeRecord = React.forwardRef<
 
 DailyTimeRecord.displayName = "DailyTimeRecord";
 
-// ─── Preset Schedules ───────────────────────────────────────────────────────
-
 export const SCHEDULE_STANDARD: ScheduleConfig = {
   name: "Standard 8-5",
   slots: [
-    { key: "amIn",  label: "AM In",  expectedTime: "08:00", type: "in" },
+    { key: "amIn", label: "AM In", expectedTime: "08:00", type: "in" },
     { key: "amOut", label: "AM Out", expectedTime: "12:00", type: "out" },
-    { key: "pmIn",  label: "PM In",  expectedTime: "13:00", type: "in" },
+    { key: "pmIn", label: "PM In", expectedTime: "13:00", type: "in" },
     { key: "pmOut", label: "PM Out", expectedTime: "17:00", type: "out" },
   ],
   expectedDailyHours: 8,
@@ -916,7 +984,7 @@ export const SCHEDULE_STANDARD: ScheduleConfig = {
 export const SCHEDULE_STRAIGHT: ScheduleConfig = {
   name: "Straight Shift",
   slots: [
-    { key: "in",  label: "Time In",  expectedTime: "08:00", type: "in" },
+    { key: "in", label: "Time In", expectedTime: "08:00", type: "in" },
     { key: "out", label: "Time Out", expectedTime: "17:00", type: "out" },
   ],
   expectedDailyHours: 8,
@@ -927,8 +995,13 @@ export const SCHEDULE_STRAIGHT: ScheduleConfig = {
 export const SCHEDULE_NIGHT: ScheduleConfig = {
   name: "Night Shift (10PM-6AM)",
   slots: [
-    { key: "nightIn",  label: "Night In",   expectedTime: "22:00", type: "in" },
-    { key: "nightOut", label: "Morning Out", expectedTime: "06:00", type: "out" },
+    { key: "nightIn", label: "Night In", expectedTime: "22:00", type: "in" },
+    {
+      key: "nightOut",
+      label: "Morning Out",
+      expectedTime: "06:00",
+      type: "out",
+    },
   ],
   expectedDailyHours: 8,
   breakMinutes: 0,

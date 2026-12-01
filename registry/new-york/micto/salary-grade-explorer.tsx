@@ -1,10 +1,10 @@
-/**
- * @title Salary Grade Explorer
- * @description A highly-detailed government salary grade matrix browser, payroll contribution simulator, and visual pay slip previewer.
- * @categories react, component, micto
- */
 "use client";
 
+/**
+ * @title Salary Grade Explorer
+ * @description A government salary grade matrix browser, payroll contribution simulator, and itemized pay slip previewer.
+ * @categories react, component, micto
+ */
 import * as React from "react";
 import {
   Search,
@@ -33,8 +33,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
-// ─── Interfaces ─────────────────────────────────────────────────────────────
-
 export interface SalaryBreakdownItem {
   label: string;
   amount: number;
@@ -47,32 +45,38 @@ export interface SalaryGradeStepData {
   basicSalary: number;
 }
 
+export interface SalaryPayrollResult {
+  basicSalary: number;
+  allowances: SalaryBreakdownItem[];
+  deductions: SalaryBreakdownItem[];
+  grossSalary: number;
+  totalDeductions: number;
+  netSalary: number;
+}
+
 export interface SalaryGradeExplorerProps extends React.HTMLAttributes<HTMLDivElement> {
   employeeId?: string;
   employeeName?: string;
   department?: string;
   position?: string;
 
-  // Grade & Step scale configurations
   salaryGrades?: SalaryGradeStepData[];
   activeGrade?: number;
   activeStep?: number;
 
-  // Lists of optional/voluntary components available in the simulator
-  availableAdditions?: Array<{ id: string; label: string; defaultAmount: number }>;
-  availableDeductions?: Array<{ id: string; label: string; defaultAmount: number }>;
+  availableAdditions?: Array<{
+    id: string;
+    label: string;
+    defaultAmount: number;
+  }>;
+  availableDeductions?: Array<{
+    id: string;
+    label: string;
+    defaultAmount: number;
+  }>;
 
-  // Calculated payroll outcome supplied from the backend/parent
-  payrollResult?: {
-    basicSalary: number;
-    allowances: SalaryBreakdownItem[];
-    deductions: SalaryBreakdownItem[];
-    grossSalary: number;
-    totalDeductions: number;
-    netSalary: number;
-  };
+  payrollResult?: SalaryPayrollResult;
 
-  // State callbacks
   onSelectionChange?: (
     grade: number,
     step: number,
@@ -80,18 +84,15 @@ export interface SalaryGradeExplorerProps extends React.HTMLAttributes<HTMLDivEl
     selectedDeductions: string[],
   ) => void;
 
+  onExport?: (payroll: SalaryPayrollResult) => void;
+
   isLoading?: boolean;
 }
 
-// ─── Default Static Local Fallbacks ──────────────────────────────────────────
-
-// Realistic base LGU Salary Standardization Law matrix (grades 1 to 24)
 const defaultSalaryScale: SalaryGradeStepData[] = [];
 for (let g = 1; g <= 24; g++) {
-  // Base scale starts at ₱13,000 for SG 1 and scales by ~7.5% per grade
   const baseSalary = Math.round(13000 * Math.pow(1.075, g - 1));
   for (let s = 1; s <= 8; s++) {
-    // 1.5% step increment
     const stepSalary = Math.round(baseSalary * Math.pow(1.015, s - 1));
     defaultSalaryScale.push({
       grade: g,
@@ -104,63 +105,114 @@ for (let g = 1; g <= 24; g++) {
 const defaultAdditionsList = [
   { id: "overtime", label: "Overtime (Standard Block)", defaultAmount: 3500 },
   { id: "hazard", label: "Hazard Pay (LGU High Risk)", defaultAmount: 2000 },
-  { id: "subsistence", label: "Subsistence & Laundry Allowance", defaultAmount: 1500 },
+  {
+    id: "subsistence",
+    label: "Subsistence & Laundry Allowance",
+    defaultAmount: 1500,
+  },
 ];
 
 const defaultDeductionsList = [
-  { id: "coop_loan", label: "LGU Employees Cooperative Loan", defaultAmount: 2500 },
+  {
+    id: "coop_loan",
+    label: "LGU Employees Cooperative Loan",
+    defaultAmount: 2500,
+  },
   { id: "provident", label: "Provident Fund Contribution", defaultAmount: 1000 },
   { id: "union", label: "LGU Employees Union Dues", defaultAmount: 200 },
 ];
 
-// Fallback math calculation simulating standard government deductions
 const calculateLocalPayroll = (
   basic: number,
   additions: string[],
   deductions: string[],
-) => {
-  const activeAdditions = defaultAdditionsList.filter((a) => additions.includes(a.id));
-  const activeDeductions = defaultDeductionsList.filter((d) => deductions.includes(d.id));
+  availableAdditions: Array<{
+    id: string;
+    label: string;
+    defaultAmount: number;
+  }>,
+  availableDeductions: Array<{
+    id: string;
+    label: string;
+    defaultAmount: number;
+  }>,
+): SalaryPayrollResult => {
+  const activeAdditions = availableAdditions.filter((a) =>
+    additions.includes(a.id),
+  );
+  const activeDeductions = availableDeductions.filter((d) =>
+    deductions.includes(d.id),
+  );
 
-  // Gross Earnings
   const allowances: SalaryBreakdownItem[] = [
-    { label: "PERA (Personnel Economic Relief Allowance)", amount: 2000, category: "allowance" },
+    {
+      label: "PERA (Personnel Economic Relief Allowance)",
+      amount: 2000,
+      category: "allowance",
+    },
   ];
   activeAdditions.forEach((add) => {
-    allowances.push({ label: add.label, amount: add.defaultAmount, category: "allowance" });
+    allowances.push({
+      label: add.label,
+      amount: add.defaultAmount,
+      category: "allowance",
+    });
   });
 
-  const totalAllowances = allowances.reduce((sum, item) => sum + item.amount, 0);
+  const totalAllowances = allowances.reduce(
+    (sum, item) => sum + item.amount,
+    0,
+  );
   const grossSalary = basic + totalAllowances;
 
-  // Deductions
   const deductionItems: SalaryBreakdownItem[] = [];
 
-  // 1. GSIS Personal Share (9% of Basic)
   const gsis = Math.round(basic * 0.09);
-  deductionItems.push({ label: "GSIS Life & Retirement Insurance (9%)", amount: gsis, category: "statutory" });
-
-  // 2. PhilHealth Personal Share (2.5% of Basic, capped at 10,000 monthly base = 250)
-  const phBase = Math.min(basic, 10000);
-  const philhealth = Math.round(phBase * 0.025);
-  deductionItems.push({ label: "PhilHealth Health Insurance", amount: philhealth, category: "statutory" });
-
-  // 3. Pag-IBIG HDMF Contribution (flat 100)
-  deductionItems.push({ label: "Pag-IBIG HDMF Contribution", amount: 100, category: "statutory" });
-
-  // 4. BIR Tax (simplified monthly bracket: 15% of basic exceeding ₱20,833)
-  const taxableIncome = basic - gsis - philhealth - 100;
-  const birTax = taxableIncome > 20833 ? Math.round((taxableIncome - 20833) * 0.15) : 0;
-  if (birTax > 0) {
-    deductionItems.push({ label: "BIR Withholding Tax", amount: birTax, category: "tax" });
-  }
-
-  // 5. Voluntary deductions checked in simulator
-  activeDeductions.forEach((ded) => {
-    deductionItems.push({ label: ded.label, amount: ded.defaultAmount, category: "voluntary" });
+  deductionItems.push({
+    label: "GSIS Life & Retirement Insurance (9%)",
+    amount: gsis,
+    category: "statutory",
   });
 
-  const totalDeductions = deductionItems.reduce((sum, item) => sum + item.amount, 0);
+  const phBase = Math.min(basic, 10000);
+  const philhealth = Math.round(phBase * 0.025);
+  deductionItems.push({
+    label: "PhilHealth Health Insurance",
+    amount: philhealth,
+    category: "statutory",
+  });
+
+  deductionItems.push({
+    label: "Pag-IBIG HDMF Contribution",
+    amount: 100,
+    category: "statutory",
+  });
+
+  const taxableIncome = basic - gsis - philhealth - 100;
+  const birTax =
+    taxableIncome > 20833
+      ? Math.round((taxableIncome - 20833) * 0.15)
+      : 0;
+  if (birTax > 0) {
+    deductionItems.push({
+      label: "BIR Withholding Tax",
+      amount: birTax,
+      category: "tax",
+    });
+  }
+
+  activeDeductions.forEach((ded) => {
+    deductionItems.push({
+      label: ded.label,
+      amount: ded.defaultAmount,
+      category: "voluntary",
+    });
+  });
+
+  const totalDeductions = deductionItems.reduce(
+    (sum, item) => sum + item.amount,
+    0,
+  );
   const netSalary = grossSalary - totalDeductions;
 
   return {
@@ -172,6 +224,8 @@ const calculateLocalPayroll = (
     netSalary,
   };
 };
+
+const STEP_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 export const SalaryGradeExplorer = React.forwardRef<
   HTMLDivElement,
@@ -190,20 +244,25 @@ export const SalaryGradeExplorer = React.forwardRef<
       availableDeductions = defaultDeductionsList,
       payrollResult,
       onSelectionChange,
+      onExport,
       isLoading = false,
       className,
       ...props
     },
     ref,
   ) => {
-    // Selection state variables
-    const [selectedGrade, setSelectedGrade] = React.useState<number>(activeGrade);
+    const [selectedGrade, setSelectedGrade] =
+      React.useState<number>(activeGrade);
     const [selectedStep, setSelectedStep] = React.useState<number>(activeStep);
-    const [checkedAdditions, setCheckedAdditions] = React.useState<string[]>([]);
-    const [checkedDeductions, setCheckedDeductions] = React.useState<string[]>([]);
+    const [checkedAdditions, setCheckedAdditions] = React.useState<string[]>(
+      [],
+    );
+    const [checkedDeductions, setCheckedDeductions] = React.useState<string[]>(
+      [],
+    );
     const [searchQuery, setSearchQuery] = React.useState("");
+    const instanceId = React.useId();
 
-    // Maintain dynamic states when props change
     React.useEffect(() => {
       setSelectedGrade(activeGrade);
     }, [activeGrade]);
@@ -212,13 +271,10 @@ export const SalaryGradeExplorer = React.forwardRef<
       setSelectedStep(activeStep);
     }, [activeStep]);
 
-    // Handle updates and trigger parent callback
     const handleGradeStepChange = (grade: number, step: number) => {
       setSelectedGrade(grade);
       setSelectedStep(step);
-      if (onSelectionChange) {
-        onSelectionChange(grade, step, checkedAdditions, checkedDeductions);
-      }
+      onSelectionChange?.(grade, step, checkedAdditions, checkedDeductions);
     };
 
     const handleAdditionToggle = (id: string, checked: boolean) => {
@@ -226,9 +282,12 @@ export const SalaryGradeExplorer = React.forwardRef<
         ? [...checkedAdditions, id]
         : checkedAdditions.filter((x) => x !== id);
       setCheckedAdditions(updated);
-      if (onSelectionChange) {
-        onSelectionChange(selectedGrade, selectedStep, updated, checkedDeductions);
-      }
+      onSelectionChange?.(
+        selectedGrade,
+        selectedStep,
+        updated,
+        checkedDeductions,
+      );
     };
 
     const handleDeductionToggle = (id: string, checked: boolean) => {
@@ -236,27 +295,46 @@ export const SalaryGradeExplorer = React.forwardRef<
         ? [...checkedDeductions, id]
         : checkedDeductions.filter((x) => x !== id);
       setCheckedDeductions(updated);
-      if (onSelectionChange) {
-        onSelectionChange(selectedGrade, selectedStep, checkedAdditions, updated);
-      }
+      onSelectionChange?.(
+        selectedGrade,
+        selectedStep,
+        checkedAdditions,
+        updated,
+      );
     };
 
-    // Calculate details (either supplied by parent/backend, or processed locally as a preview fallback)
     const activeSalaryGradeItem = salaryGrades.find(
       (s) => s.grade === selectedGrade && s.step === selectedStep,
     );
-    const baseSalary = activeSalaryGradeItem ? activeSalaryGradeItem.basicSalary : 0;
-
-    const result = payrollResult
-      ? payrollResult
-      : calculateLocalPayroll(baseSalary, checkedAdditions, checkedDeductions);
-
-    // Compute Take-home ratios
-    const netPercent = result.grossSalary > 0
-      ? Math.round((result.netSalary / result.grossSalary) * 100)
+    const baseSalary = activeSalaryGradeItem
+      ? activeSalaryGradeItem.basicSalary
       : 0;
 
-    // Filter salary grades table
+    const result = React.useMemo(
+      () =>
+        payrollResult ??
+        calculateLocalPayroll(
+          baseSalary,
+          checkedAdditions,
+          checkedDeductions,
+          availableAdditions,
+          availableDeductions,
+        ),
+      [
+        payrollResult,
+        baseSalary,
+        checkedAdditions,
+        checkedDeductions,
+        availableAdditions,
+        availableDeductions,
+      ],
+    );
+
+    const netPercent =
+      result.grossSalary > 0
+        ? Math.round((result.netSalary / result.grossSalary) * 100)
+        : 0;
+
     const uniqueGrades = React.useMemo(() => {
       const grades = new Set<number>();
       salaryGrades.forEach((s) => grades.add(s.grade));
@@ -272,92 +350,129 @@ export const SalaryGradeExplorer = React.forwardRef<
     return (
       <div
         ref={ref}
-        className={cn("grid grid-cols-1 lg:grid-cols-12 gap-6 w-full text-foreground", className)}
+        className={cn(
+          "grid w-full grid-cols-1 gap-6 text-foreground lg:grid-cols-12",
+          className,
+        )}
         {...props}
       >
-        {/* LEFT COLUMN: Explorer & Matrix Browser */}
-        <div className="lg:col-span-7 flex flex-col gap-6">
+        <div className="flex flex-col gap-6 lg:col-span-7">
           <Card className="rounded-xl border bg-card shadow-xs">
             <CardHeader className="p-5 pb-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                 <div>
-                  <h3 className="text-base font-bold tracking-tight text-foreground flex items-center gap-2">
-                    <Building2 className="h-4 w-4 text-primary" />
+                  <h3 className="flex items-center gap-2 text-base font-bold tracking-tight text-foreground">
+                    <Building2
+                      className="size-4 text-primary"
+                      aria-hidden="true"
+                    />
                     <span>LGU Salary Standard Scale</span>
                   </h3>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
-                    Browse active Salary Standardization Law grade steps and basic wages.
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    Browse active Salary Standardization Law grade steps and
+                    basic wages.
                   </p>
                 </div>
 
                 <div className="relative w-full sm:w-48">
-                  <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground/60" />
+                  <Search
+                    className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted-foreground/60"
+                    aria-hidden="true"
+                  />
                   <Input
-                    placeholder="Search Grade..."
+                    placeholder="Search grade…"
+                    aria-label="Search salary grade"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-8 text-xs h-8.5 rounded-lg border-input/60 w-full"
+                    className="h-8.5 w-full rounded-lg border-input/60 pl-8 text-xs"
                   />
                 </div>
               </div>
             </CardHeader>
 
-            <CardContent className="p-0 border-t">
-              <div className="max-h-[360px] overflow-y-auto min-w-full">
+            <CardContent className="border-t p-0">
+              <div className="max-h-[360px] min-w-full overflow-y-auto">
                 <Table className="relative">
-                  <TableHeader className="bg-muted/40 sticky top-0 backdrop-blur-xs z-10 border-b">
+                  <TableHeader className="sticky top-0 z-10 border-b bg-muted/95">
                     <TableRow className="hover:bg-transparent">
-                      <TableHead className="py-2.5 px-4 text-xs font-semibold text-left w-20">Grade</TableHead>
-                      <TableHead className="py-2.5 px-4 text-xs font-semibold text-center w-24">Base (Step 1)</TableHead>
-                      <TableHead className="py-2.5 px-4 text-xs font-semibold text-center w-24">Max (Step 8)</TableHead>
-                      <TableHead className="py-2.5 px-4 text-xs font-semibold text-right">Step Selector</TableHead>
+                      <TableHead className="w-20 px-4 py-2.5 text-left text-xs font-semibold">
+                        Grade
+                      </TableHead>
+                      <TableHead className="w-24 px-4 py-2.5 text-center text-xs font-semibold">
+                        Base (Step 1)
+                      </TableHead>
+                      <TableHead className="w-24 px-4 py-2.5 text-center text-xs font-semibold">
+                        Max (Step 8)
+                      </TableHead>
+                      <TableHead className="px-4 py-2.5 text-right text-xs font-semibold">
+                        Step Selector
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {filteredGrades.map((g) => {
-                      const step1 = salaryGrades.find((s) => s.grade === g && s.step === 1);
-                      const step8 = salaryGrades.find((s) => s.grade === g && s.step === 8);
+                      const step1 = salaryGrades.find(
+                        (s) => s.grade === g && s.step === 1,
+                      );
+                      const step8 = salaryGrades.find(
+                        (s) => s.grade === g && s.step === 8,
+                      );
                       const isSelectedGrade = selectedGrade === g;
 
                       return (
                         <TableRow
                           key={g}
                           className={cn(
-                            "group/row hover:bg-muted/30 transition-colors border-b last:border-0",
-                            isSelectedGrade && "bg-primary/5 hover:bg-primary/5 font-semibold",
+                            "group/row border-b transition-colors last:border-0 hover:bg-muted/30",
+                            isSelectedGrade &&
+                              "bg-primary/5 font-semibold hover:bg-primary/5",
                           )}
                         >
-                          <TableCell className="py-2.5 px-4 font-mono font-medium text-left">
-                            <span className={cn("text-xs font-bold", isSelectedGrade ? "text-primary" : "text-foreground")}>
+                          <TableCell className="px-4 py-2.5 text-left font-mono font-medium tabular-nums">
+                            <span
+                              className={cn(
+                                "text-xs font-bold",
+                                isSelectedGrade
+                                  ? "text-primary"
+                                  : "text-foreground",
+                              )}
+                            >
                               SG {String(g).padStart(2, "0")}
                             </span>
                           </TableCell>
-                          <TableCell className="py-2.5 px-4 font-mono text-center text-xs">
+                          <TableCell className="px-4 py-2.5 text-center font-mono text-xs tabular-nums">
                             ₱{step1 ? step1.basicSalary.toLocaleString() : "-"}
                           </TableCell>
-                          <TableCell className="py-2.5 px-4 font-mono text-center text-xs">
+                          <TableCell className="px-4 py-2.5 text-center font-mono text-xs tabular-nums">
                             ₱{step8 ? step8.basicSalary.toLocaleString() : "-"}
                           </TableCell>
-                          <TableCell className="py-1 px-4 text-right">
-                            <div className="flex items-center justify-end gap-1 flex-wrap max-w-full">
-                              {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => {
+                          <TableCell className="px-4 py-1 text-right">
+                            <div className="flex max-w-full flex-wrap items-center justify-end gap-1">
+                              {STEP_NUMBERS.map((s) => {
                                 const activeStepItem = salaryGrades.find(
                                   (item) => item.grade === g && item.step === s,
                                 );
-                                const isCurrent = selectedGrade === g && selectedStep === s;
+                                const isCurrent =
+                                  selectedGrade === g && selectedStep === s;
 
                                 return (
                                   <button
                                     key={s}
                                     type="button"
+                                    aria-label={
+                                      activeStepItem
+                                        ? `Select Salary Grade ${g} Step ${s}`
+                                        : `Salary Grade ${g} Step ${s} unavailable`
+                                    }
+                                    aria-pressed={isCurrent}
                                     onClick={() => handleGradeStepChange(g, s)}
                                     className={cn(
-                                      "h-6 w-6 font-mono text-[9px] rounded-md border flex items-center justify-center transition-all focus:outline-hidden",
+                                      "flex size-6 items-center justify-center rounded-md border font-mono text-[9px] tabular-nums transition-[color,background-color,border-color,transform] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden",
                                       isCurrent
-                                        ? "bg-primary text-primary-foreground border-primary font-bold shadow-xs scale-105"
+                                        ? "scale-105 border-primary bg-primary font-bold text-primary-foreground shadow-xs"
                                         : activeStepItem
-                                        ? "bg-background text-muted-foreground border-input/60 hover:border-primary/50 hover:text-primary"
-                                        : "opacity-20 cursor-not-allowed",
+                                          ? "border-input/60 bg-background text-muted-foreground hover:border-primary/50 hover:text-primary"
+                                          : "cursor-not-allowed opacity-20",
                                     )}
                                     title={
                                       activeStepItem
@@ -378,7 +493,10 @@ export const SalaryGradeExplorer = React.forwardRef<
 
                     {filteredGrades.length === 0 && (
                       <TableRow>
-                        <TableCell colSpan={4} className="h-24 text-center text-xs text-muted-foreground">
+                        <TableCell
+                          colSpan={4}
+                          className="h-24 text-center text-xs text-muted-foreground"
+                        >
                           No matching salary grades found.
                         </TableCell>
                       </TableRow>
@@ -389,40 +507,47 @@ export const SalaryGradeExplorer = React.forwardRef<
             </CardContent>
           </Card>
 
-          {/* DYNAMIC SIMULATOR CONTROLS */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Simulation Additions */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Card className="rounded-xl border bg-card shadow-xs">
               <CardHeader className="p-4 pb-2">
-                <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                  <Coins className="h-3.5 w-3.5 text-emerald-500" />
+                <h4 className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                  <Coins
+                    className="size-3.5 text-emerald-600 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
                   <span>Interactive Additions</span>
                 </h4>
               </CardHeader>
-              <CardContent className="p-4 pt-1 space-y-3">
+              <CardContent className="flex flex-col gap-3 p-4 pt-1">
                 {availableAdditions.map((item) => {
                   const isChecked = checkedAdditions.includes(item.id);
+                  const checkboxId = `${instanceId}-add-${item.id}`;
                   return (
                     <div
                       key={item.id}
                       className={cn(
-                        "flex items-start gap-3 p-2.5 rounded-lg border transition-all",
+                        "flex items-start gap-3 rounded-lg border p-2.5 transition-colors",
                         isChecked
-                          ? "bg-emerald-500/5 border-emerald-500/20 text-foreground"
-                          : "bg-background/50 border-input/40 text-muted-foreground",
+                          ? "border-emerald-500/20 bg-emerald-500/5 text-foreground"
+                          : "border-input/40 bg-background/50 text-muted-foreground",
                       )}
                     >
                       <Checkbox
-                        id={item.id}
+                        id={checkboxId}
                         checked={isChecked}
-                        onCheckedChange={(checked) => handleAdditionToggle(item.id, !!checked)}
-                        className="mt-0.5 border-input data-[state=checked]:bg-emerald-500 data-[state=checked]:border-emerald-500"
+                        onCheckedChange={(checked) =>
+                          handleAdditionToggle(item.id, Boolean(checked))
+                        }
+                        className="mt-0.5 border-input data-[state=checked]:border-emerald-500 data-[state=checked]:bg-emerald-500"
                       />
-                      <div className="flex-1 min-w-0">
-                        <Label htmlFor={item.id} className="text-xs font-semibold cursor-pointer block text-foreground truncate">
+                      <div className="min-w-0 flex-1">
+                        <Label
+                          htmlFor={checkboxId}
+                          className="block cursor-pointer truncate text-xs font-semibold text-foreground"
+                        >
                           {item.label}
                         </Label>
-                        <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold block mt-0.5">
+                        <span className="mt-0.5 block font-mono text-[10px] font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
                           +₱{item.defaultAmount.toLocaleString()}.00
                         </span>
                       </div>
@@ -432,38 +557,46 @@ export const SalaryGradeExplorer = React.forwardRef<
               </CardContent>
             </Card>
 
-            {/* Simulation Deductions */}
             <Card className="rounded-xl border bg-card shadow-xs">
               <CardHeader className="p-4 pb-2">
-                <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                  <ShieldAlert className="h-3.5 w-3.5 text-rose-500" />
+                <h4 className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                  <ShieldAlert
+                    className="size-3.5 text-rose-600 dark:text-rose-400"
+                    aria-hidden="true"
+                  />
                   <span>Voluntary Deductions</span>
                 </h4>
               </CardHeader>
-              <CardContent className="p-4 pt-1 space-y-3">
+              <CardContent className="flex flex-col gap-3 p-4 pt-1">
                 {availableDeductions.map((item) => {
                   const isChecked = checkedDeductions.includes(item.id);
+                  const checkboxId = `${instanceId}-ded-${item.id}`;
                   return (
                     <div
                       key={item.id}
                       className={cn(
-                        "flex items-start gap-3 p-2.5 rounded-lg border transition-all",
+                        "flex items-start gap-3 rounded-lg border p-2.5 transition-colors",
                         isChecked
-                          ? "bg-rose-500/5 border-rose-500/20 text-foreground"
-                          : "bg-background/50 border-input/40 text-muted-foreground",
+                          ? "border-rose-500/20 bg-rose-500/5 text-foreground"
+                          : "border-input/40 bg-background/50 text-muted-foreground",
                       )}
                     >
                       <Checkbox
-                        id={item.id}
+                        id={checkboxId}
                         checked={isChecked}
-                        onCheckedChange={(checked) => handleDeductionToggle(item.id, !!checked)}
-                        className="mt-0.5 border-input data-[state=checked]:bg-rose-500 data-[state=checked]:border-rose-500"
+                        onCheckedChange={(checked) =>
+                          handleDeductionToggle(item.id, Boolean(checked))
+                        }
+                        className="mt-0.5 border-input data-[state=checked]:border-rose-500 data-[state=checked]:bg-rose-500"
                       />
-                      <div className="flex-1 min-w-0">
-                        <Label htmlFor={item.id} className="text-xs font-semibold cursor-pointer block text-foreground truncate">
+                      <div className="min-w-0 flex-1">
+                        <Label
+                          htmlFor={checkboxId}
+                          className="block cursor-pointer truncate text-xs font-semibold text-foreground"
+                        >
                           {item.label}
                         </Label>
-                        <span className="text-[10px] font-mono text-rose-600 dark:text-rose-400 font-bold block mt-0.5">
+                        <span className="mt-0.5 block font-mono text-[10px] font-bold tabular-nums text-rose-700 dark:text-rose-400">
                           -₱{item.defaultAmount.toLocaleString()}.00
                         </span>
                       </div>
@@ -475,80 +608,113 @@ export const SalaryGradeExplorer = React.forwardRef<
           </div>
         </div>
 
-        {/* RIGHT COLUMN: Government Payslip rendering */}
-        <div className="lg:col-span-5 flex flex-col gap-6">
-          <Card className="rounded-xl border bg-card shadow-xs overflow-hidden relative flex flex-col h-full min-h-[500px]">
-            {/* Async Loading Overlay */}
+        <div className="flex flex-col gap-6 lg:col-span-5">
+          <Card className="relative flex h-full min-h-[500px] flex-col overflow-hidden rounded-xl border bg-card shadow-xs">
             {isLoading && (
-              <div className="absolute inset-0 bg-background/80 backdrop-blur-xs flex flex-col justify-center items-center gap-3 z-50 transition-opacity">
-                <Loader2 className="h-8 w-8 text-primary animate-spin" />
-                <span className="text-xs font-semibold text-muted-foreground tracking-wider uppercase">
-                  Auditing scale calculations...
+              <div
+                role="status"
+                aria-live="polite"
+                className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-background/90 transition-opacity"
+              >
+                <Loader2
+                  className="size-8 animate-spin text-primary motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  Auditing scale calculations…
                 </span>
               </div>
             )}
 
-            {/* Payslip Header Info */}
-            <CardHeader className="p-5 pb-4 bg-muted/20 border-b flex flex-col gap-4">
-              <div className="flex justify-between items-start gap-3">
-                <div className="space-y-1">
-                  <div className="inline-flex items-center border transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 rounded-md px-1.5 py-0.5 border-primary/20 bg-primary/5 text-primary font-bold text-[9px] uppercase tracking-wider">
+            <CardHeader className="flex flex-col gap-4 border-b bg-muted/20 p-5 pb-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-col gap-1">
+                  <Badge
+                    variant="outline"
+                    className="w-fit rounded-md border-primary/20 bg-primary/5 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-primary uppercase"
+                  >
                     LGU HRIS System
-                  </div>
-                  <h3 className="text-sm font-bold text-foreground uppercase tracking-wider mt-1">
+                  </Badge>
+                  <h3 className="mt-1 text-sm font-bold tracking-wider text-foreground uppercase">
                     Payroll Itemized Statement
                   </h3>
                 </div>
 
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="h-8 w-8 rounded-lg border-input/60 hover:bg-muted"
-                  title="Export Payslip"
-                >
-                  <Download className="h-4 w-4 text-muted-foreground" />
-                </Button>
+                {onExport && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label="Export payslip"
+                    onClick={() => onExport(result)}
+                    className="size-8 rounded-lg border-input/60 hover:bg-muted"
+                    title="Export Payslip"
+                  >
+                    <Download
+                      className="size-4 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                  </Button>
+                )}
               </div>
 
-              {/* Employee metadata */}
-              <div className="space-y-2 border-t pt-3 border-input/40">
+              <div className="flex flex-col gap-2 border-t border-input/40 pt-3">
                 <div className="flex items-center gap-2 text-xs">
-                  <User className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
-                  <span className="font-semibold text-foreground">{employeeName}</span>
-                  <span className="text-muted-foreground/30">•</span>
-                  <span className="text-muted-foreground font-mono text-[10px]">ID: {employeeId}</span>
+                  <User
+                    className="size-3.5 shrink-0 text-muted-foreground/60"
+                    aria-hidden="true"
+                  />
+                  <span className="font-semibold text-foreground">
+                    {employeeName}
+                  </span>
+                  <span aria-hidden="true" className="text-muted-foreground/30">
+                    •
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                    ID: {employeeId}
+                  </span>
                 </div>
                 <div className="flex items-start gap-2 text-xs">
-                  <Building2 className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0 mt-0.5" />
+                  <Building2
+                    className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60"
+                    aria-hidden="true"
+                  />
                   <div className="leading-tight text-muted-foreground">
-                    <span className="font-medium text-foreground/80 block">{position}</span>
-                    <span className="text-[10px] mt-0.5 block">{department}</span>
+                    <span className="block font-medium text-foreground/80">
+                      {position}
+                    </span>
+                    <span className="mt-0.5 block text-[10px]">
+                      {department}
+                    </span>
                   </div>
                 </div>
               </div>
             </CardHeader>
 
-            {/* Itemized List Panel */}
-            <CardContent className="p-5 flex-1 flex flex-col justify-between gap-6 min-h-0">
-              <div className="space-y-4">
-                {/* Earnings List */}
-                <div className="space-y-2">
-                  <h4 className="text-[10px] uppercase font-bold tracking-wider text-emerald-600 dark:text-emerald-400">
+            <CardContent className="flex min-h-0 flex-1 flex-col justify-between gap-6 p-5">
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-2">
+                  <h4 className="text-[10px] font-bold tracking-wider text-emerald-700 uppercase dark:text-emerald-400">
                     Gross Earnings
                   </h4>
-                  <div className="space-y-1.5">
-                    {/* Basic salary */}
-                    <div className="flex justify-between items-center text-xs p-2 rounded-lg bg-emerald-500/5 border border-emerald-500/10 font-mono">
-                      <span className="text-foreground font-sans font-semibold">Basic Standard Wage</span>
-                      <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between rounded-lg border border-emerald-500/10 bg-emerald-500/5 p-2 font-mono text-xs">
+                      <span className="font-sans font-semibold text-foreground">
+                        Basic Standard Wage
+                      </span>
+                      <span className="font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
                         ₱{result.basicSalary.toLocaleString()}.00
                       </span>
                     </div>
-                    {/* Allowances list */}
                     {result.allowances.map((item, idx) => (
-                      <div key={idx} className="flex justify-between items-center text-xs pl-2 pr-2 py-0.5">
-                        <span className="text-muted-foreground truncate max-w-[240px]">{item.label}</span>
-                        <span className="font-mono text-foreground font-semibold">
+                      <div
+                        key={`${item.label}-${idx}`}
+                        className="flex items-center justify-between px-2 py-0.5 text-xs"
+                      >
+                        <span className="max-w-[240px] truncate text-muted-foreground">
+                          {item.label}
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums text-foreground">
                           ₱{item.amount.toLocaleString()}.00
                         </span>
                       </div>
@@ -556,23 +722,39 @@ export const SalaryGradeExplorer = React.forwardRef<
                   </div>
                 </div>
 
-                {/* Deductions List */}
-                <div className="space-y-2 border-t pt-3 border-input/40">
-                  <h4 className="text-[10px] uppercase font-bold tracking-wider text-rose-600 dark:text-rose-400">
+                <div className="flex flex-col gap-2 border-t border-input/40 pt-3">
+                  <h4 className="text-[10px] font-bold tracking-wider text-rose-700 uppercase dark:text-rose-400">
                     Government & Simulation Deductions
                   </h4>
-                  <div className="space-y-1.5">
+                  <div className="flex flex-col gap-1.5">
                     {result.deductions.map((item, idx) => {
                       const isTax = item.category === "tax";
                       const isVoluntary = item.category === "voluntary";
                       return (
-                        <div key={idx} className="flex justify-between items-center text-xs pl-2 pr-2 py-0.5">
-                          <span className="text-muted-foreground truncate max-w-[240px] flex items-center gap-1.5">
-                            {isTax && <Badge variant="outline" className="text-[7.5px] px-1 py-0 border-rose-500/20 bg-rose-500/5 text-rose-500 font-bold uppercase rounded-sm">Tax</Badge>}
-                            {isVoluntary && <Badge variant="outline" className="text-[7.5px] px-1 py-0 border-orange-500/20 bg-orange-500/5 text-orange-500 font-bold uppercase rounded-sm">Loan</Badge>}
+                        <div
+                          key={`${item.label}-${idx}`}
+                          className="flex items-center justify-between px-2 py-0.5 text-xs"
+                        >
+                          <span className="flex max-w-[240px] items-center gap-1.5 truncate text-muted-foreground">
+                            {isTax && (
+                              <Badge
+                                variant="outline"
+                                className="rounded-sm border-rose-500/20 bg-rose-500/5 px-1 py-0 text-[7.5px] font-bold text-rose-600 uppercase dark:text-rose-400"
+                              >
+                                Tax
+                              </Badge>
+                            )}
+                            {isVoluntary && (
+                              <Badge
+                                variant="outline"
+                                className="rounded-sm border-orange-500/20 bg-orange-500/5 px-1 py-0 text-[7.5px] font-bold text-orange-600 uppercase dark:text-orange-400"
+                              >
+                                Loan
+                              </Badge>
+                            )}
                             <span className="truncate">{item.label}</span>
                           </span>
-                          <span className="font-mono text-rose-600 dark:text-rose-400 font-semibold">
+                          <span className="font-mono font-semibold tabular-nums text-rose-700 dark:text-rose-400">
                             -₱{item.amount.toLocaleString()}.00
                           </span>
                         </div>
@@ -580,7 +762,7 @@ export const SalaryGradeExplorer = React.forwardRef<
                     })}
 
                     {result.deductions.length === 0 && (
-                      <div className="text-xs text-muted-foreground italic pl-2">
+                      <div className="pl-2 text-xs text-muted-foreground italic">
                         No active statutory or voluntary deductions.
                       </div>
                     )}
@@ -588,40 +770,44 @@ export const SalaryGradeExplorer = React.forwardRef<
                 </div>
               </div>
 
-              {/* Payslip Foot Summary Card */}
-              <div className="space-y-4 pt-4 border-t border-input/60 mt-6 shrink-0">
+              <div className="mt-6 flex shrink-0 flex-col gap-4 border-t border-input/60 pt-4">
                 <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="bg-muted/40 p-2.5 rounded-lg space-y-1">
-                    <span className="text-[10px] text-muted-foreground uppercase font-medium">Gross Earnings</span>
-                    <span className="font-mono font-bold text-foreground block">
+                  <div className="flex flex-col gap-1 rounded-lg bg-muted/40 p-2.5">
+                    <span className="text-[10px] font-medium text-muted-foreground uppercase">
+                      Gross Earnings
+                    </span>
+                    <span className="block font-mono font-bold tabular-nums text-foreground">
                       ₱{result.grossSalary.toLocaleString()}.00
                     </span>
                   </div>
 
-                  <div className="bg-muted/40 p-2.5 rounded-lg space-y-1">
-                    <span className="text-[10px] text-muted-foreground uppercase font-medium">Total Deductions</span>
-                    <span className="font-mono font-bold text-rose-600 dark:text-rose-400 block">
+                  <div className="flex flex-col gap-1 rounded-lg bg-muted/40 p-2.5">
+                    <span className="text-[10px] font-medium text-muted-foreground uppercase">
+                      Total Deductions
+                    </span>
+                    <span className="block font-mono font-bold tabular-nums text-rose-700 dark:text-rose-400">
                       ₱{result.totalDeductions.toLocaleString()}.00
                     </span>
                   </div>
                 </div>
 
-                {/* Net Income Display panel */}
-                <div className="p-3 bg-primary/5 rounded-lg border border-primary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-col justify-between gap-3 rounded-lg border border-primary/20 bg-primary/5 p-3 sm:flex-row sm:items-center">
                   <div>
-                    <span className="text-[10px] uppercase font-bold text-primary tracking-wider">
+                    <span className="text-[10px] font-bold tracking-wider text-primary uppercase">
                       Net Take-Home Wage
                     </span>
-                    <div className="text-lg font-mono font-bold text-primary mt-0.5">
+                    <div className="mt-0.5 font-mono text-lg font-bold tabular-nums text-primary">
                       ₱{result.netSalary.toLocaleString()}.00
                     </div>
                   </div>
 
-                  {/* Circular visual progress representation */}
                   <div className="flex items-center gap-2">
-                    <div className="relative h-10 w-10 shrink-0">
-                      {/* SVG circle meter */}
-                      <svg className="w-full h-full transform -rotate-90">
+                    <div className="relative size-10 shrink-0">
+                      <svg
+                        viewBox="0 0 40 40"
+                        aria-hidden="true"
+                        className="size-full -rotate-90 transform"
+                      >
                         <circle
                           cx="20"
                           cy="20"
@@ -638,25 +824,34 @@ export const SalaryGradeExplorer = React.forwardRef<
                           strokeWidth="3.5"
                           fill="transparent"
                           strokeDasharray={2 * Math.PI * 16}
-                          strokeDashoffset={2 * Math.PI * 16 * (1 - netPercent / 100)}
+                          strokeDashoffset={
+                            2 * Math.PI * 16 * (1 - netPercent / 100)
+                          }
                         />
                       </svg>
-                      <span className="absolute inset-0 flex items-center justify-center font-mono text-[9px] font-bold text-primary">
+                      <span className="absolute inset-0 flex items-center justify-center font-mono text-[9px] font-bold tabular-nums text-primary">
                         {netPercent}%
                       </span>
                     </div>
 
-                    <div className="leading-tight text-[10px] text-muted-foreground max-w-[80px]">
+                    <div className="max-w-[80px] text-[10px] leading-tight text-muted-foreground">
                       Net ratio of overall gross income.
                     </div>
                   </div>
                 </div>
 
-                {/* Active SG Info Box */}
-                <div className="bg-yellow-500/5 border border-yellow-500/20 p-2.5 rounded-lg flex items-start gap-2.5">
-                  <Info className="h-4 w-4 text-yellow-600 shrink-0 mt-0.5" />
-                  <p className="text-[10px] text-yellow-800 dark:text-yellow-400 leading-normal">
-                    This payroll preview maps <strong>SG {selectedGrade} Step {selectedStep}</strong> dynamically. Always cross-reference with official LGU accounting audits.
+                <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/20 bg-amber-500/5 p-2.5">
+                  <Info
+                    className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400"
+                    aria-hidden="true"
+                  />
+                  <p className="text-[10px] leading-normal text-amber-900 dark:text-amber-300">
+                    This payroll preview maps{" "}
+                    <strong>
+                      SG {selectedGrade} Step {selectedStep}
+                    </strong>{" "}
+                    dynamically. Always cross-reference with official LGU
+                    accounting audits.
                   </p>
                 </div>
               </div>

@@ -1,11 +1,15 @@
 "use client";
+
+/**
+ * @title Confirm Dialog
+ * @description A global, stacked confirmation system with a promise-based API and async support.
+ * @categories react, component, global
+ */
 import { AlertOctagon, AlertTriangle, Info, Loader2, X } from "lucide-react";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-
-// --- Types ---
 
 export type ConfirmVariant = "warning" | "danger" | "info" | "ghost";
 
@@ -28,8 +32,6 @@ interface ConfirmRequest extends ConfirmOptions {
   isLoading?: boolean;
 }
 
-// --- Store (Singleton Pattern) ---
-
 let confirmCount = 0;
 const subscribers = new Set<(requests: ConfirmRequest[]) => void>();
 let requests: ConfirmRequest[] = [];
@@ -40,6 +42,13 @@ const notify = () => {
 
 const updateLoading = (id: string, isLoading: boolean) => {
   requests = requests.map((r) => (r.id === id ? { ...r, isLoading } : r));
+  notify();
+};
+
+const dismissRequest = (target: ConfirmRequest) => {
+  requests = requests.filter((r) => r.id !== target.id);
+  target.onCancel?.();
+  target.resolve(false);
   notify();
 };
 
@@ -54,8 +63,6 @@ export const confirmDialog = (options: ConfirmOptions): Promise<boolean> => {
     notify();
   });
 };
-
-// --- Components ---
 
 export function ConfirmProvider({
   defaultSize = "md",
@@ -79,6 +86,29 @@ export function ConfirmProvider({
     };
   }, []);
 
+  React.useEffect(() => {
+    if (activeRequests.length === 0) {
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+
+      const top = activeRequests[activeRequests.length - 1];
+      if (top && top.dismissable !== false && !top.isLoading) {
+        event.preventDefault();
+        dismissRequest(top);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [activeRequests]);
+
   if (activeRequests.length === 0) {
     return null;
   }
@@ -86,25 +116,22 @@ export function ConfirmProvider({
   return (
     <div
       className={cn(
-        "fixed inset-0 z-100 flex items-center justify-center p-4",
+        "fixed inset-0 z-100 flex items-center justify-center overscroll-contain p-4",
         className,
       )}
     >
-      {/* Backdrop */}
       <div
-        className="backdrop-blur-2xs absolute inset-0 bg-background/80 transition-opacity"
+        aria-hidden="true"
+        className="absolute inset-0 bg-background/80 transition-opacity"
         onClick={() => {
           const top = activeRequests[activeRequests.length - 1];
 
           if (top && top.dismissable !== false && !top.isLoading) {
-            requests = requests.filter((r) => r.id !== top.id);
-            top.resolve(false);
-            notify();
+            dismissRequest(top);
           }
         }}
       />
 
-      {/* Stack Container */}
       <div className="relative flex w-full items-center justify-center">
         {activeRequests.map((request, index) => (
           <ConfirmDialog
@@ -122,6 +149,30 @@ export function ConfirmProvider({
   );
 }
 
+function renderVariantIcon(icon?: ConfirmVariant) {
+  switch (icon) {
+    case "danger":
+      return <AlertOctagon className="size-5" aria-hidden="true" />;
+    case "info":
+      return <Info className="size-5" aria-hidden="true" />;
+    case "ghost":
+      return null;
+    default:
+      return <AlertTriangle className="size-5" aria-hidden="true" />;
+  }
+}
+
+function getVariantStyles(icon?: ConfirmVariant) {
+  switch (icon) {
+    case "danger":
+      return "text-destructive bg-destructive/10";
+    case "info":
+      return "text-blue-700 bg-blue-50 dark:text-blue-400 dark:bg-blue-900/20";
+    default:
+      return "text-amber-700 bg-amber-50 dark:text-amber-400 dark:bg-amber-900/20";
+  }
+}
+
 function ConfirmDialog({
   request,
   index,
@@ -132,12 +183,21 @@ function ConfirmDialog({
   total: number;
 }) {
   const [isLoading, setIsLoading] = React.useState(false);
+  const mountedRef = React.useRef(true);
+  const titleId = React.useId();
+  const bodyId = React.useId();
 
-  // Calculate stack offsets (Sonner-style)
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const isTop = index === total - 1;
-  const offset = (total - 1 - index) * 12; // move down slightly
-  const scale = 1 - (total - 1 - index) * 0.05; // scale down slightly
-  const opacity = 1 - (total - 1 - index) * 0.3; // fade out
+  const offset = (total - 1 - index) * 12;
+  const scale = 1 - (total - 1 - index) * 0.05;
+  const opacity = 1 - (total - 1 - index) * 0.3;
 
   const handleConfirm = async () => {
     if (isLoading) {
@@ -152,21 +212,22 @@ function ConfirmDialog({
         const result = await request.onConfirm();
 
         if (result === false) {
-          setIsLoading(false);
+          if (mountedRef.current) {
+            setIsLoading(false);
+          }
           updateLoading(request.id, false);
-
-          return; // Stay open if returned false
+          return;
         }
       } catch (error) {
-        setIsLoading(false);
+        if (mountedRef.current) {
+          setIsLoading(false);
+        }
         updateLoading(request.id, false);
         console.error(error);
-
         return;
       }
     }
 
-    // Success - remove from stack
     requests = requests.filter((r) => r.id !== request.id);
     request.resolve(true);
     notify();
@@ -177,40 +238,23 @@ function ConfirmDialog({
       return;
     }
 
-    requests = requests.filter((r) => r.id !== request.id);
-    request.onCancel?.();
-    request.resolve(false);
-    notify();
+    dismissRequest(request);
   };
 
-  const Icon = React.useMemo(() => {
-    switch (request.icon) {
-      case "danger":
-        return AlertOctagon;
-      case "info":
-        return Info;
-      case "ghost":
-        return null;
-      default:
-        return AlertTriangle;
-    }
-  }, [request.icon]);
-
-  const variantStyles = React.useMemo(() => {
-    switch (request.icon) {
-      case "danger":
-        return "text-destructive bg-destructive/10";
-      case "info":
-        return "text-blue-600 bg-blue-50 dark:text-blue-400 dark:bg-blue-900/20";
-      default:
-        return "text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-900/20";
-    }
-  }, [request.icon]);
+  const variantIcon = renderVariantIcon(request.icon);
+  const variantStyles = getVariantStyles(request.icon);
+  const buttonSize =
+    request.size === "sm" ? "sm" : request.size === "lg" ? "lg" : "default";
 
   return (
     <Card
+      role={isTop ? "dialog" : undefined}
+      aria-modal={isTop ? true : undefined}
+      aria-labelledby={isTop && request.title ? titleId : undefined}
+      aria-describedby={isTop ? bodyId : undefined}
+      aria-hidden={!isTop || undefined}
       className={cn(
-        "absolute border-none shadow-2xl transition-all duration-300 ease-in-out",
+        "absolute border border-border shadow-lg transition-[transform,opacity] duration-200 ease-out",
         request.size === "sm" && "p-4",
         (request.size === "md" || !request.size) && "p-6",
         request.size === "lg" && "p-8",
@@ -231,19 +275,21 @@ function ConfirmDialog({
     >
       <div className="flex flex-col gap-4">
         <div className="flex items-start gap-4">
-          {Icon && (
+          {variantIcon && (
             <div
+              aria-hidden="true"
               className={cn(
                 "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full",
                 variantStyles,
               )}
             >
-              <Icon className="size-5" />
+              {variantIcon}
             </div>
           )}
-          <div className="flex-1 space-y-1.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             {request.title && (
               <h3
+                id={titleId}
                 className={cn(
                   "leading-none font-bold tracking-tight",
                   request.size === "sm" ? "text-base" : "text-lg",
@@ -253,6 +299,7 @@ function ConfirmDialog({
               </h3>
             )}
             <div
+              id={bodyId}
               className={cn(
                 "leading-relaxed text-muted-foreground",
                 request.size === "sm" ? "text-xs" : "text-sm",
@@ -262,26 +309,23 @@ function ConfirmDialog({
             </div>
           </div>
           <Button
+            type="button"
             variant="ghost"
             size="icon"
-            className="-mt-2 -mr-2 size-7 opacity-50 hover:opacity-100"
+            aria-label="Close"
+            className="-mt-2 -mr-2 size-7 opacity-60 hover:opacity-100"
             onClick={handleCancel}
             disabled={isLoading}
           >
-            <X className="size-4" />
+            <X className="size-4" aria-hidden="true" />
           </Button>
         </div>
 
         <div className="mt-2 flex justify-end gap-2">
           <Button
+            type="button"
             variant="outline"
-            size={
-              request.size === "sm"
-                ? "sm"
-                : request.size === "lg"
-                  ? "lg"
-                  : "default"
-            }
+            size={buttonSize}
             onClick={handleCancel}
             disabled={isLoading}
             className="rounded-lg font-medium"
@@ -289,14 +333,9 @@ function ConfirmDialog({
             {request.cancelText || "Cancel"}
           </Button>
           <Button
+            type="button"
             variant={request.icon === "danger" ? "destructive" : "default"}
-            size={
-              request.size === "sm"
-                ? "sm"
-                : request.size === "lg"
-                  ? "lg"
-                  : "default"
-            }
+            size={buttonSize}
             onClick={() => {
               void handleConfirm();
             }}
@@ -309,7 +348,13 @@ function ConfirmDialog({
             )}
           >
             {isLoading ? (
-              <Loader2 className="size-4 animate-spin" />
+              <>
+                <Loader2
+                  className="size-4 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                <span className="sr-only">Processing…</span>
+              </>
             ) : (
               request.confirmText || "Confirm"
             )}
